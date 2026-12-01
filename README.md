@@ -24,7 +24,7 @@ It bridges the gap between writing assembly code and understanding how instructi
 
 PipeSight visualizes MIPS instruction execution across the five pipeline stages, providing an interactive view of instruction flow, hazards, and performance.
 
-![PipeSight Pipeline Analyzer](assets/WhatsApp Image 2026-12-01 at 9.40.51 PM.jpeg)
+![PipeSight Pipeline Analyzer](assets/analyzer.jpeg)
 
 ### Key Capabilities
 
