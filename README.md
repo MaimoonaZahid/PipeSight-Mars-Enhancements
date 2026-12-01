@@ -269,5 +269,11 @@ Explore it. Run it. Understand what's happening beneath the code.
 ### 🚀 PipeSight
 
 **See the Pipeline. Understand the Execution.**
+## 📄 License
+
+The original MARS software is distributed under the MIT License.
+See [`MARS-MIPS/license.txt`](MARS-MIPS/license.txt) for the original license and copyright information.
+
+Licensing terms for PipeSight's original enhancements are not yet separately specified.
 
 </p>
