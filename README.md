@@ -1,8 +1,9 @@
 # 🚀 PipeSight — MARS MIPS Enhancements
-
 <p align="center">
-
-### 🔍 See the Pipeline. Understand the Execution.
+  <img src="assets/pipesight-banner.jpg"
+       width="100%"
+       alt="PipeSight">
+</p>### 🔍 See the Pipeline. Understand the Execution.
 
 **An enhanced MIPS simulation experience built around instruction execution, pipeline flow, and processor-level understanding.**
 
