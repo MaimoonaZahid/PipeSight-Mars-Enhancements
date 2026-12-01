@@ -20,7 +20,22 @@ It bridges the gap between writing assembly code and understanding how instructi
 > **Don't just execute instructions — understand what happens inside.**
 
 ---
+## 🔬 PipeSight in Action
 
+PipeSight visualizes MIPS instruction execution across the five pipeline stages, providing an interactive view of instruction flow, hazards, and performance.
+
+![PipeSight Pipeline Analyzer](assets/pipesight-analyzer.png)
+
+### Key Capabilities
+
+- **5-Stage Pipeline Visualization** — IF, ID, EX, MEM, WB
+- **Cycle Navigation** — Explore execution cycle by cycle
+- **Hazard Analysis** — Visualize load-use hazards
+- **Forwarding Configuration** — Explore forwarding behavior
+- **Branch Controls** — Configure branch resolution and policies
+- **Performance Metrics** — Analyze cycles, CPI, and pipeline behavior
+- **Interactive Analysis** — Animation, source attribution, and execution explanations
+---
 ## ✨ Project Highlights
 
 - ⚙️ **MIPS Execution** — Work with MIPS assembly programs and execution workflows.
