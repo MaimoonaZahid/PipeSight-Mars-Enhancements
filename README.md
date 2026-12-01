@@ -26,10 +26,10 @@ PipeSight visualizes MIPS instruction execution across the five pipeline stages,
 
 ![PipeSight Pipeline Analyzer](assets/analyzer.jpeg)
 
-
 PipeSight provides an interactive, trace-driven view of MIPS pipeline execution, allowing you to explore instruction flow, hazards, and processor performance.
 
-![PipeSight Demo](assets/Analyzer.GIF (1).gif)
+![PipeSight Demo](assets/Analyzer.GIF%20(1).gif)
+
 ### Key Capabilities
 
 - **5-Stage Pipeline Visualization** — IF, ID, EX, MEM, WB
