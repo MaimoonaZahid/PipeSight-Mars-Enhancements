@@ -1,37 +1,40 @@
 package mars.simulator.pipeline;
 
 import java.awt.BorderLayout;
-import java.awt.Dialog;
 import java.awt.Dimension;
+import java.awt.FlowLayout;
 import java.awt.Frame;
 import java.awt.event.ActionEvent;
-import java.io.File;
-import java.util.ArrayList;
-
-import javax.swing.JButton;
-import javax.swing.JDialog;
-import javax.swing.JLabel;
-import javax.swing.JOptionPane;
-import javax.swing.JPanel;
-import javax.swing.JCheckBox;
-import javax.swing.JFileChooser;
-import javax.swing.JTextField;
-import javax.swing.SwingWorker;
-import javax.swing.JProgressBar;
-import javax.swing.JMenuItem;
-import javax.swing.JPopupMenu;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
+import java.io.File;
+import java.util.List;
+
+import javax.swing.BorderFactory;
+import javax.swing.Box;
+import javax.swing.JButton;
+import javax.swing.JCheckBox;
+import javax.swing.JDialog;
+import javax.swing.JFileChooser;
+import javax.swing.JLabel;
+import javax.swing.JMenuItem;
+import javax.swing.JOptionPane;
+import javax.swing.JPanel;
+import javax.swing.JPopupMenu;
+import javax.swing.JProgressBar;
+import javax.swing.JSeparator;
+import javax.swing.JTextField;
+import javax.swing.SwingConstants;
+import javax.swing.SwingWorker;
 
 import mars.Globals;
 import mars.MIPSprogram;
+import mars.simulator.pipeline.model.HazardExplanation;
+import mars.simulator.pipeline.model.PipelineAttribution;
 import mars.simulator.pipeline.model.PipelineConfig;
+import mars.simulator.pipeline.model.PipelineDesignSpace;
 import mars.simulator.pipeline.model.PipelineSchedule;
 import mars.simulator.pipeline.model.PredictFirstAnalyzer;
-import mars.simulator.pipeline.model.PipelineAttribution;
-import mars.simulator.pipeline.model.PipelineDesignSpace;
-import mars.simulator.pipeline.model.HazardExplanation;
-import java.util.List;
 
 /** Research-grade pipeline analyzer dialog wired to assembly, dynamic trace, and schedule generation. */
 public final class ResearchPipelineDialog extends JDialog {
@@ -39,14 +42,26 @@ public final class ResearchPipelineDialog extends JDialog {
     private DynamicTraceRecorder.TraceResult trace;
     private boolean awaitingPrediction;
     private final StudyLogger studyLogger = new StudyLogger();
-    private final JCheckBox localLogging = new JCheckBox("Local study logging", false);
-    private final JTextField exerciseId = new JTextField("current-program", 14);
+    private final JCheckBox localLogging = new JCheckBox("Study log", false);
+    private final JTextField exerciseId = new JTextField("current-program", 11);
     private long predictionStartedNanos;
     private SwingWorker<?, Void> analysisWorker;
     private int analysisGeneration;
     private final JLabel analysisStatus = new JLabel("Ready");
     private final JProgressBar analysisProgress = new JProgressBar();
+
+    private final JPanel toolbar = new JPanel(new BorderLayout(8, 0));
+    private final JPanel toolbarLeft = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 4));
+    private final JPanel toolbarRight = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 4));
+    private final JButton analyze = new JButton("Analyze");
+    private final JButton samples = new JButton("Samples \u25be");
+    private final JButton reset = new JButton("Reset");
+    private final JButton export = new JButton("Export JSONL");
+    private final JButton close = new JButton("Close");
+    private final JLabel exerciseLabel = new JLabel("Exercise:");
+
     private static final int DESIGN_SPACE_LIMIT = 50000;
+
     private static final class AnalysisResult {
         final DynamicTraceRecorder.TraceResult trace;
         final PipelineSchedule schedule;
@@ -72,29 +87,57 @@ public final class ResearchPipelineDialog extends JDialog {
             @Override public void windowClosing(WindowEvent event) { invalidateAnalysis(); pane.stopAnimations(); }
             @Override public void windowClosed(WindowEvent event) { invalidateAnalysis(); pane.stopAnimations(); }
         });
-        JButton analyze = new JButton("Analyze");
+
+        analyze.setToolTipText("Assemble and trace the current MIPS program");
         analyze.addActionListener((ActionEvent event) -> analyzeCurrentProgram());
-        JButton reset = new JButton("Reset");
+        reset.setToolTipText("Clear current trace and analysis");
         reset.addActionListener((ActionEvent event) -> { invalidateAnalysis(); trace = null; awaitingPrediction = false; pane.reset(); setBusy(false, "Ready"); });
-        JButton close = new JButton("Close");
         close.addActionListener((ActionEvent event) -> setVisible(false));
-        JButton export = new JButton("Export study JSONL");
+        export.setToolTipText("Export study log as JSONL");
         export.addActionListener((ActionEvent event) -> exportStudyLog());
-        JPanel toolbar = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.LEFT));
-        toolbar.add(analyze); toolbar.add(reset); toolbar.add(close); toolbar.add(export);
-        JButton samples = new JButton("Samples");
+
         JPopupMenu sampleMenu = new JPopupMenu();
         for (PipelineSamples.Sample sample : PipelineSamples.all()) {
             JMenuItem item = new JMenuItem(sample.name);
             item.addActionListener(event -> loadSample(sample));
             sampleMenu.add(item);
         }
+        samples.setToolTipText("Load a built-in teaching sample");
         samples.addActionListener(event -> sampleMenu.show(samples, 0, samples.getHeight()));
-        toolbar.add(samples);
-        toolbar.add(localLogging); toolbar.add(new JLabel("Exercise:")); toolbar.add(exerciseId);
-        analysisProgress.setIndeterminate(false); analysisProgress.setPreferredSize(new Dimension(90, 14));
-        toolbar.add(analysisProgress); toolbar.add(analysisStatus);
-        toolbar.add(new JLabel("Changing configuration re-runs the same recorded trace."));
+
+        localLogging.setToolTipText("Enable local study logging");
+        exerciseId.setToolTipText("Exercise identifier recorded in study logs");
+        exerciseId.setPreferredSize(new Dimension(115, 26));
+
+        JSeparator sep = new JSeparator(SwingConstants.VERTICAL);
+        sep.setPreferredSize(new Dimension(2, 20));
+
+        toolbarLeft.setOpaque(false);
+        toolbarLeft.add(analyze);
+        toolbarLeft.add(samples);
+        toolbarLeft.add(reset);
+        toolbarLeft.add(Box.createHorizontalStrut(2));
+        toolbarLeft.add(sep);
+        toolbarLeft.add(Box.createHorizontalStrut(2));
+        toolbarLeft.add(localLogging);
+        toolbarLeft.add(exerciseLabel);
+        toolbarLeft.add(exerciseId);
+        toolbarLeft.add(export);
+
+        analysisProgress.setIndeterminate(false);
+        analysisProgress.setPreferredSize(new Dimension(80, 10));
+        toolbarRight.setOpaque(false);
+        toolbarRight.add(analysisProgress);
+        toolbarRight.add(analysisStatus);
+        toolbarRight.add(Box.createHorizontalStrut(4));
+        toolbarRight.add(close);
+
+        toolbar.add(toolbarLeft, BorderLayout.WEST);
+        toolbar.add(toolbarRight, BorderLayout.EAST);
+
+        pane.setThemeListener(this::applyToolbarTheme);
+        applyToolbarTheme(pane.getCurrentTheme());
+
         pane.setConfigListener(new ResearchPipelinePane.ConfigListener() {
             public void configChanged(PipelineConfig config) {
                 if (trace == null) return;
@@ -126,12 +169,38 @@ public final class ResearchPipelineDialog extends JDialog {
                 pane.showDiagnosis(diagnosis);
             }
         });
-        getContentPane().setLayout(new BorderLayout(5, 5));
+
+        getContentPane().setLayout(new BorderLayout(0, 0));
         getContentPane().add(toolbar, BorderLayout.NORTH);
         getContentPane().add(pane, BorderLayout.CENTER);
-        setPreferredSize(new Dimension(1280, 720));
+        setMinimumSize(new Dimension(960, 620));
+        setPreferredSize(new Dimension(1280, 740));
         pack();
         setLocationRelativeTo(owner);
+    }
+
+    private void applyToolbarTheme(Theme theme) {
+        getContentPane().setBackground(theme.background);
+        toolbar.setBackground(theme.surface);
+        toolbar.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(0, 0, 1, 0, theme.border),
+                BorderFactory.createEmptyBorder(4, 8, 4, 8)));
+
+        theme.styleButton(analyze, true);
+        theme.styleButton(samples, false);
+        theme.styleButton(reset, false);
+        theme.styleButton(export, false);
+        theme.styleButton(close, false);
+
+        localLogging.setBackground(theme.surface);
+        localLogging.setForeground(theme.text);
+        exerciseLabel.setForeground(theme.mutedText);
+        exerciseId.setBackground(theme.surfaceAlt);
+        exerciseId.setForeground(theme.text);
+        exerciseId.setCaretColor(theme.text);
+        exerciseId.setBorder(theme.cardBorder(3, 6, 3, 6));
+        analysisStatus.setForeground(theme.mutedText);
+        toolbar.repaint();
     }
 
     private void analyzeCurrentProgram() {
@@ -143,7 +212,7 @@ public final class ResearchPipelineDialog extends JDialog {
             }
             MIPSprogram program = Globals.program;
             if (program == null) throw new IllegalStateException("No assembled program is available.");
-            startTraceCapture(program, "Recording dynamic instruction trace...");
+            startTraceCapture(program, "Recording trace...");
         } catch (Exception exception) {
             showFailure("Pipeline analysis failed", exception);
         }
@@ -152,7 +221,7 @@ public final class ResearchPipelineDialog extends JDialog {
     private void loadSample(PipelineSamples.Sample sample) {
         try {
             Globals.program = PipelineSamples.assemble(sample);
-            startTraceCapture(Globals.program, "Recording sample trace...");
+            startTraceCapture(Globals.program, "Recording sample...");
         } catch (Exception exception) {
             showFailure("Pipeline sample failed", exception);
         }
@@ -175,10 +244,10 @@ public final class ResearchPipelineDialog extends JDialog {
                     trace = get();
                     awaitingPrediction = true;
                     predictionStartedNanos = System.nanoTime();
-                    setBusy(false, "Trace ready: " + trace.entries.size() + " instructions");
+                    setBusy(false, "Trace ready (" + trace.entries.size() + ")");
                     pane.beginPrediction(trace, pane.getConfig());
                 } catch (Exception exception) {
-                    setBusy(false, "Analysis failed");
+                    setBusy(false, "Failed");
                     showFailure("Pipeline analysis failed", exception);
                 }
             }
@@ -201,7 +270,7 @@ public final class ResearchPipelineDialog extends JDialog {
         final DynamicTraceRecorder.TraceResult currentTrace = trace;
         invalidateAnalysis();
         final int generation = analysisGeneration;
-        setBusy(true, "Recalculating pipeline analysis...");
+        setBusy(true, "Analyzing...");
         analysisWorker = new SwingWorker<AnalysisResult, Void>() {
             @Override protected AnalysisResult doInBackground() { return buildAnalysis(currentTrace, config); }
             @Override protected void done() {
@@ -211,9 +280,9 @@ public final class ResearchPipelineDialog extends JDialog {
                     pane.loadPrepared(result.trace, result.schedule, result.attribution,
                             result.designSpace, result.explanations);
                     setBusy(false, currentTrace.entries.size() > DESIGN_SPACE_LIMIT
-                            ? "Ready (design-space comparison skipped for large trace)" : "Analysis complete");
+                            ? "Complete (large trace)" : "Complete");
                 } catch (Exception exception) {
-                    setBusy(false, "Analysis failed");
+                    setBusy(false, "Failed");
                     showFailure("Pipeline analysis failed", exception);
                 }
             }

@@ -5,84 +5,94 @@ import java.awt.CardLayout;
 import java.awt.Color;
 import java.awt.Component;
 import java.awt.Dimension;
-import java.awt.GridLayout;
-import java.awt.Graphics;
-import java.awt.Graphics2D;
+import java.awt.FlowLayout;
 import java.awt.Font;
 import java.awt.FontMetrics;
+import java.awt.Graphics;
+import java.awt.Graphics2D;
+import java.awt.GridBagConstraints;
+import java.awt.GridBagLayout;
+import java.awt.GridLayout;
+import java.awt.Insets;
+import java.awt.RenderingHints;
+import java.awt.event.ActionEvent;
+import java.awt.event.ActionListener;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.awt.geom.RoundRectangle2D;
 import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 
 import javax.swing.BorderFactory;
-import javax.swing.JComboBox;
-import javax.swing.JCheckBox;
+import javax.swing.Box;
+import javax.swing.BoxLayout;
 import javax.swing.JButton;
+import javax.swing.JCheckBox;
+import javax.swing.JComboBox;
 import javax.swing.JFileChooser;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
-import javax.swing.JSplitPane;
 import javax.swing.JSpinner;
-import javax.swing.JTable;
+import javax.swing.JSplitPane;
 import javax.swing.JTabbedPane;
+import javax.swing.JTable;
 import javax.swing.JTextArea;
 import javax.swing.ListSelectionModel;
 import javax.swing.SwingConstants;
+import javax.swing.event.ChangeEvent;
+import javax.swing.event.ChangeListener;
+import javax.swing.event.ListSelectionEvent;
+import javax.swing.event.TableColumnModelEvent;
+import javax.swing.event.TableColumnModelListener;
+import javax.swing.table.AbstractTableModel;
 import javax.swing.table.DefaultTableCellRenderer;
 import javax.swing.table.TableCellRenderer;
 import javax.swing.table.TableColumn;
-import javax.swing.event.ChangeEvent;
-import javax.swing.event.ChangeListener;
-import javax.swing.event.TableColumnModelListener;
-import javax.swing.event.TableColumnModelEvent;
-import javax.swing.event.ListSelectionEvent;
-import javax.swing.table.AbstractTableModel;
-import java.awt.event.ActionEvent;
-import java.awt.event.ActionListener;
 
-import mars.simulator.pipeline.model.HazardExplanation;
 import mars.simulator.pipeline.model.HazardExplainer;
-import mars.simulator.pipeline.model.PipelineConfig;
+import mars.simulator.pipeline.model.HazardExplanation;
 import mars.simulator.pipeline.model.PipelineAttribution;
+import mars.simulator.pipeline.model.PipelineConfig;
 import mars.simulator.pipeline.model.PipelineDesignSpace;
 import mars.simulator.pipeline.model.PipelineSchedule;
-import mars.simulator.pipeline.model.StallCause;
 import mars.simulator.pipeline.model.PredictFirstAnalyzer;
+import mars.simulator.pipeline.model.StallCause;
 
 /** Research pipeline view: configuration, virtualized diagram window, and statistics. */
 public final class ResearchPipelinePane extends JPanel {
     public interface ConfigListener { void configChanged(PipelineConfig config); }
     public interface LineListener { void lineSelected(int line); }
     public interface PredictionListener { void submitted(Map<Integer,Integer> answers, PredictFirstAnalyzer.Diagnosis diagnosis); }
+    public interface ThemeListener { void themeChanged(Theme theme); }
+
+    private static final String IDLE_SUMMARY = "Ready \u2014 click Analyze or pick a Sample.";
+
     private final JComboBox<PipelineConfig.ForwardingMode> forwarding = new JComboBox<PipelineConfig.ForwardingMode>(PipelineConfig.ForwardingMode.values());
-    private final JCheckBox firstHalf = new JCheckBox("WB writes first half-cycle", true);
+    private final JCheckBox firstHalf = new JCheckBox("WB first half-cycle", true);
     private final JComboBox<PipelineConfig.BranchResolutionStage> branchStage = new JComboBox<PipelineConfig.BranchResolutionStage>(PipelineConfig.BranchResolutionStage.values());
     private final JComboBox<PipelineConfig.BranchPolicy> branchPolicy = new JComboBox<PipelineConfig.BranchPolicy>(PipelineConfig.BranchPolicy.values());
-    private final JCheckBox delaySlot = new JCheckBox("Delay slot enabled", false);
+    private final JCheckBox delaySlot = new JCheckBox("Delay slot", false);
     private final JCheckBox darkTheme = new JCheckBox("Dark theme", false);
     private final JSpinner predictorSize = new JSpinner(new javax.swing.SpinnerNumberModel(64, 1, 4096, 1));
     private final PipelineDiagramPanel diagram = new PipelineDiagramPanel();
-    private final JLabel cycles = new JLabel("Cycles: \u2014");
-    private final JLabel cpi = new JLabel("CPI: \u2014");
-    private final Map<StallCause, JLabel> causeLabels = new EnumMap<StallCause, JLabel>(StallCause.class);
+
+    private final JLabel cyclesValue = new JLabel("\u2014");
+    private final JLabel cpiValue = new JLabel("\u2014");
+    private final List<JLabel> mutedLabels = new ArrayList<JLabel>();
+    private final JPanel hazardChipsPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
     private final CpiStackPanel cpiStack = new CpiStackPanel();
-    private static final Map<StallCause, Color> CAUSE_COLORS;
-    static {
-        Map<StallCause, Color> map = new EnumMap<StallCause, Color>(StallCause.class);
-        map.put(StallCause.LOAD_USE, new Color(255, 205, 120));
-        map.put(StallCause.RAW_NO_FORWARD, new Color(255, 160, 160));
-        map.put(StallCause.BRANCH_OPERAND, new Color(205, 180, 255));
-        map.put(StallCause.CONTROL_FLUSH, new Color(150, 210, 255));
-        map.put(StallCause.STRUCTURAL, new Color(190, 190, 190));
-        CAUSE_COLORS = Collections.unmodifiableMap(map);
-    }
+    private final JPanel statsCard = new JPanel(new BorderLayout(12, 6));
+    private final JPanel configCard = new JPanel(new BorderLayout(0, 8));
+    private final JPanel summaryCard = new JPanel(new BorderLayout());
+    private final JPanel diagnosisBar = new JPanel(new BorderLayout(8, 0));
+    private final JLabel diagnosisLabel = new JLabel("");
+    private final JLabel summaryLabel = new JLabel(IDLE_SUMMARY);
+    private final JTabbedPane tabs = new JTabbedPane();
 
     private final List<HazardExplanation> explanations = new ArrayList<HazardExplanation>();
     private final ExplanationTableModel explanationModel = new ExplanationTableModel();
@@ -100,7 +110,7 @@ public final class ResearchPipelinePane extends JPanel {
                 case 0:
                     return exp.cycle > 0 ? "Stall/flush at Cycle " + exp.cycle : null;
                 case 1:
-                    return "<html><b>" + exp.hazardType + "</b>: " + escapeHtml(exp.summary) + "</html>";
+                    return "<html><b>" + Theme.causeShortName(exp.hazardType) + "</b>: " + escapeHtml(exp.summary) + "</html>";
                 case 2:
                     return exp.flushedCycles > 0
                             ? exp.flushedCycles + (exp.flushedCycles == 1 ? " cycle flushed" : " cycles flushed")
@@ -114,7 +124,7 @@ public final class ResearchPipelinePane extends JPanel {
                 case 5:
                     return exp.register != null ? "Conflict register: " + exp.register : null;
                 case 6:
-                    if (hideExplanations.isSelected()) return "Quiz mode is active \u2014 uncheck 'Hide explanations' to reveal.";
+                    if (hideExplanations.isSelected()) return "Quiz mode is active \u2014 uncheck 'Quiz mode' to reveal.";
                     return "<html><body style='width: 380px; font-family: sans-serif; font-size: 11px;'>"
                             + "<b>Summary:</b> " + escapeHtml(exp.summary) + "</body></html>";
                 case 7:
@@ -126,12 +136,13 @@ public final class ResearchPipelinePane extends JPanel {
             }
         }
     };
-    private final JCheckBox hideExplanations = new JCheckBox("Hide explanations (study / quiz mode)", false);
-    private final JLabel explanationBanner = new JLabel("No analysis yet. Choose Analyze or Samples to begin.");
+    private final JCheckBox hideExplanations = new JCheckBox("Quiz mode (hide explanations)", false);
+    private final JLabel explanationBanner = new JLabel("No analysis yet.");
     private final JTextArea detailArea = new JTextArea(4, 50);
-    private final JLabel detailTitle = new JLabel("Select a hazard to view detailed explanation");
+    private final JLabel detailTitle = new JLabel("Select a hazard to view details");
     private final JLabel detailStages = new JLabel(" ");
     private final JLabel detailHint = new JLabel(" ");
+    private final JPanel detailCard = new JPanel(new BorderLayout(6, 6));
 
     private final JTable attributionTable = new JTable(new AttributionTableModel());
     private final JTable eventTable = new JTable(new EventTableModel()) {
@@ -152,61 +163,85 @@ public final class ResearchPipelinePane extends JPanel {
         }
     };
     private final JTable designTable = new JTable(new DesignTableModel());
+    private final JButton exportDesignBtn = new JButton("Export CSV");
+    private final JButton submitPredictionBtn = new JButton("Submit predictions");
+
     private final CardLayout centerLayout = new CardLayout();
     private final JPanel center = new JPanel(centerLayout);
     private final PredictionTableModel predictionModel = new PredictionTableModel();
     private final JTable predictionTable = new JTable(predictionModel);
-    private final JLabel diagnosisLabel = new JLabel(" ");
-    private final JLabel summaryLabel = new JLabel("No analysis yet. Choose Analyze or Samples to begin.");
+
     private PipelineAttribution attribution;
     private PipelineDesignSpace designSpace;
     private ConfigListener listener;
     private LineListener lineListener;
     private PredictionListener predictionListener;
+    private ThemeListener themeListener;
+    private Theme currentTheme = Theme.light();
 
     public ResearchPipelinePane() {
-        super(new BorderLayout(6, 6));
+        super(new BorderLayout(10, 8));
         forwarding.setSelectedItem(PipelineConfig.ForwardingMode.FULL);
         branchStage.setSelectedItem(PipelineConfig.BranchResolutionStage.EX);
         branchPolicy.setSelectedItem(PipelineConfig.BranchPolicy.STALL);
-        setComboHeight(forwarding); setComboHeight(branchStage); setComboHeight(branchPolicy);
+        setControlHeight(forwarding, 28);
+        setControlHeight(branchStage, 28);
+        setControlHeight(branchPolicy, 28);
+        setControlHeight(predictorSize, 26);
+
+        setBorder(BorderFactory.createEmptyBorder(8, 12, 10, 12));
+
+        summaryLabel.setFont(summaryLabel.getFont().deriveFont(Font.BOLD, 12.5f));
+        summaryCard.add(summaryLabel, BorderLayout.CENTER);
+        add(summaryCard, BorderLayout.NORTH);
+
         add(configPanel(), BorderLayout.WEST);
-        setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
-        summaryLabel.setBorder(BorderFactory.createEmptyBorder(5, 8, 5, 8));
-        add(summaryLabel, BorderLayout.NORTH);
-        JTabbedPane tabs = new JTabbedPane();
+
         tabs.addTab("Pipeline diagram", diagram);
         tabs.addTab("Source attribution", attributionPanel());
         tabs.addTab("Design space", designPanel());
         tabs.addTab("Why? Explanations", explanationsPanel());
+        tabs.addChangeListener(event -> updateTabColors());
         center.add(tabs, "analysis");
         center.add(predictionPanel(), "prediction");
         add(center, BorderLayout.CENTER);
+
         add(statsPanel(), BorderLayout.SOUTH);
+
         ActionListener changed = new ActionListener() { public void actionPerformed(ActionEvent event) { notifyConfigChanged(); } };
-        forwarding.addActionListener(changed); branchStage.addActionListener(changed); branchPolicy.addActionListener(changed); delaySlot.addActionListener(changed);
+        forwarding.addActionListener(changed);
+        branchStage.addActionListener(changed);
+        branchPolicy.addActionListener(changed);
+        delaySlot.addActionListener(changed);
         firstHalf.addActionListener(changed);
         predictorSize.addChangeListener(new ChangeListener() { public void stateChanged(ChangeEvent event) { notifyConfigChanged(); } });
+
         forwarding.setToolTipText("Choose which results can be forwarded to dependent instructions.");
         firstHalf.setToolTipText("When enabled, a register written in WB can be read in ID during the same cycle.");
         branchStage.setToolTipText("Select the pipeline stage where a branch decision is resolved.");
         branchPolicy.setToolTipText("Choose how control hazards are handled.");
         predictorSize.setToolTipText("Number of entries in the branch-predictor table.");
         delaySlot.setToolTipText("Model the architectural MIPS branch delay slot.");
-        darkTheme.setToolTipText("Switch the complete analyzer interface between light and dark themes.");
+        darkTheme.setToolTipText("Switch between light and dark themes.");
+
         applyTheme(false);
     }
 
     public void setConfigListener(ConfigListener listener) { this.listener = listener; }
     public void setLineListener(LineListener listener) { this.lineListener = listener; }
     public void setPredictionListener(PredictionListener listener) { this.predictionListener = listener; }
+    public void setThemeListener(ThemeListener listener) { this.themeListener = listener; }
+    public Theme getCurrentTheme() { return currentTheme; }
+
     public PipelineConfig getConfig() {
         return new PipelineConfig((PipelineConfig.ForwardingMode) forwarding.getSelectedItem(), firstHalf.isSelected(),
                 (PipelineConfig.BranchResolutionStage) branchStage.getSelectedItem(),
                 (PipelineConfig.BranchPolicy) branchPolicy.getSelectedItem(), delaySlot.isSelected(),
                 ((Integer) predictorSize.getValue()).intValue());
     }
+
     public List<HazardExplanation> getExplanations() { return Collections.unmodifiableList(explanations); }
+
     /** Legacy synchronous entry point retained for tests and small embedded callers. */
     public void load(DynamicTraceRecorder.TraceResult trace, PipelineSchedule schedule) {
         PipelineConfig config = getConfig();
@@ -225,7 +260,8 @@ public final class ResearchPipelinePane extends JPanel {
                              List<HazardExplanation> computedExplanations) {
         centerLayout.show(center, "analysis");
         diagram.setData(trace, schedule);
-        summaryLabel.setText("<html><b>" + PipelineStory.summary(trace, schedule) + "</b></html>");
+        summaryLabel.setText(formatSummary(trace, schedule));
+        summaryLabel.setToolTipText(PipelineStory.summary(trace, schedule));
         attribution = computedAttribution;
         designSpace = computedDesign;
         explanations.clear();
@@ -234,66 +270,150 @@ public final class ResearchPipelinePane extends JPanel {
         ((EventTableModel) eventTable.getModel()).fireTableDataChanged();
         ((DesignTableModel) designTable.getModel()).fireTableDataChanged();
         explanationModel.fireTableDataChanged();
+
         if (explanations.isEmpty()) {
-            explanationBanner.setText(schedule == null ? "No analysis yet." : "No hazards detected \u2014 pipeline executes with 0 stalls or flushes.");
-            explanationBanner.setForeground(schedule == null ? Color.DARK_GRAY : new Color(0, 130, 0));
+            explanationBanner.setText(schedule == null ? "No analysis yet." : "No hazards detected \u2014 0 stalls or flushes.");
+            explanationBanner.setForeground(schedule == null ? currentTheme.mutedText : new Color(22, 163, 74));
             updateDetailSelection();
         } else {
-            explanationBanner.setText(explanations.size() + (explanations.size() == 1 ? " hazard explanation generated." : " hazard explanations generated."));
-            explanationBanner.setForeground(Color.DARK_GRAY);
+            explanationBanner.setText(explanations.size() + (explanations.size() == 1 ? " hazard" : " hazards"));
+            explanationBanner.setForeground(currentTheme.text);
             explanationTable.getSelectionModel().setSelectionInterval(0, 0);
             updateRowHeights();
         }
-        if (schedule == null) { cycles.setText("Cycles: \u2014"); cpi.setText("CPI: \u2014"); return; }
-        cycles.setText("Cycles: " + schedule.statistics().totalCycles);
-        cpi.setText(String.format("CPI: %.3f", schedule.statistics().cpi));
-        for (StallCause cause : StallCause.values()) causeLabels.get(cause).setText(cause + ": " + schedule.statistics().cyclesLostByCause.get(cause));
+
+        if (schedule == null) {
+            cyclesValue.setText("\u2014");
+            cpiValue.setText("\u2014");
+            updateHazardChips(null);
+            cpiStack.setStatistics(null);
+            return;
+        }
+        cyclesValue.setText(String.valueOf(schedule.statistics().totalCycles));
+        cpiValue.setText(String.format("%.3f", schedule.statistics().cpi));
+        updateHazardChips(schedule);
         cpiStack.setStatistics(schedule);
     }
+
     public void reset() {
         diagram.reset();
-        cycles.setText("Cycles: \u2014");
-        cpi.setText("CPI: \u2014");
-        summaryLabel.setText("No analysis yet. Choose Analyze or Samples to begin.");
+        cyclesValue.setText("\u2014");
+        cpiValue.setText("\u2014");
+        updateHazardChips(null);
+        cpiStack.setStatistics(null);
+        summaryLabel.setText(IDLE_SUMMARY);
+        summaryLabel.setToolTipText(null);
+        diagnosisLabel.setText("");
+        diagnosisBar.setVisible(false);
         explanations.clear();
         explanationModel.fireTableDataChanged();
-        explanationBanner.setText("No analysis yet. Choose Analyze or Samples to begin.");
-        explanationBanner.setForeground(Color.DARK_GRAY);
+        explanationBanner.setText("No analysis yet.");
+        explanationBanner.setForeground(currentTheme.mutedText);
         updateDetailSelection();
+        revalidate();
+        repaint();
     }
+
     public void stopAnimations() { diagram.stopAnimations(); }
 
     /** Shows predictions before the generated schedule is made visible. */
     public void beginPrediction(DynamicTraceRecorder.TraceResult trace, PipelineConfig config) {
         predictionModel.setTrace(trace);
-        diagnosisLabel.setText(" ");
+        diagnosisLabel.setText("");
+        diagnosisBar.setVisible(false);
         centerLayout.show(center, "prediction");
     }
 
     public void showDiagnosis(PredictFirstAnalyzer.Diagnosis diagnosis) {
-        if (diagnosis != null) diagnosisLabel.setText("<html><body style='width: 700px'>"
-                + "Diagnosis: " + diagnosis.bestMatches
-                + " (" + diagnosis.bestAgreement + "/" + diagnosis.comparedAnswers + " instructions correct) \u2014 "
-                + diagnosis.feedback + " Follow-up: " + diagnosis.followUpExercise + "</body></html>");
+        if (diagnosis == null) {
+            diagnosisLabel.setText("");
+            diagnosisBar.setVisible(false);
+            return;
+        }
+        String score = diagnosis.bestAgreement + "/" + diagnosis.comparedAnswers + " correct";
+        String shortText;
+        if (diagnosis.bestMatches.isEmpty()) {
+            shortText = "Prediction: " + score + " \u2014 " + diagnosis.feedback;
+        } else if (diagnosis.bestMatches.size() == 1) {
+            shortText = "Prediction (" + score + "): " + formatMutant(diagnosis.bestMatches.get(0))
+                    + " \u2014 " + diagnosis.followUpExercise;
+        } else {
+            shortText = "Prediction (" + score + "): Matches " + formatMutants(diagnosis.bestMatches)
+                    + " \u2014 try a separating sample";
+        }
+        diagnosisLabel.setText(shortText);
+        diagnosisLabel.setToolTipText("<html><body style='width: 440px'>"
+                + "<b>Score:</b> " + score + "<br>"
+                + "<b>Feedback:</b> " + escapeHtml(diagnosis.feedback) + "<br>"
+                + "<b>Next step:</b> " + escapeHtml(diagnosis.followUpExercise) + "</body></html>");
+        diagnosisBar.setVisible(true);
+        statsCard.revalidate();
+    }
+
+    private static String formatMutant(PredictFirstAnalyzer.Mutant m) {
+        return m.name().toLowerCase().replace('_', ' ');
+    }
+
+    private static String formatMutants(List<PredictFirstAnalyzer.Mutant> list) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < list.size(); i++) {
+            if (i > 0) sb.append(", ");
+            sb.append(formatMutant(list.get(i)));
+        }
+        return sb.toString();
+    }
+
+    private String formatSummary(DynamicTraceRecorder.TraceResult trace, PipelineSchedule schedule) {
+        if (trace == null || schedule == null) return IDLE_SUMMARY;
+        StringBuilder sb = new StringBuilder();
+        sb.append(trace.entries.size()).append(" instructions")
+                .append("  \u00b7  ").append(schedule.totalCycles()).append(" cycles")
+                .append("  \u00b7  CPI ").append(String.format("%.3f", schedule.statistics().cpi));
+        int totalLost = 0;
+        for (StallCause cause : StallCause.values()) {
+            int count = schedule.statistics().cyclesLostByCause.get(cause).intValue();
+            totalLost += count;
+            if (count > 0) {
+                sb.append("  \u00b7  ").append(count).append(' ').append(Theme.causeShortName(cause));
+            }
+        }
+        if (totalLost == 0) {
+            sb.append("  \u00b7  No hazards");
+        } else {
+            String full = PipelineStory.summary(trace, schedule);
+            int idx = full.indexOf("Biggest offender: line ");
+            if (idx >= 0) {
+                String tail = full.substring(idx + "Biggest offender: line ".length()).replace(".", "").trim();
+                sb.append("  \u00b7  Top line: ").append(tail);
+            }
+        }
+        return sb.toString();
     }
 
     private JPanel predictionPanel() {
-        JPanel panel = new JPanel(new BorderLayout(6, 6));
-        panel.setBorder(BorderFactory.createTitledBorder("Predict first \u2014 schedule hidden until submission"));
+        JPanel panel = new JPanel(new BorderLayout(0, 8));
+        panel.setBorder(BorderFactory.createEmptyBorder(6, 6, 6, 6));
+        JLabel header = new JLabel("Predict stall cycles per instruction before viewing the schedule");
+        header.setFont(header.getFont().deriveFont(Font.BOLD, 12.5f));
+        header.setBorder(BorderFactory.createEmptyBorder(2, 4, 2, 4));
+        panel.add(header, BorderLayout.NORTH);
+
+        styleTable(predictionTable);
         predictionTable.setFillsViewportHeight(true);
         panel.add(new JScrollPane(predictionTable), BorderLayout.CENTER);
-        JButton submit = new JButton("Submit predictions");
-        submit.addActionListener(event -> {
+
+        submitPredictionBtn.addActionListener(event -> {
             if (predictionListener != null) predictionListener.submitted(predictionModel.answers(), null);
         });
-        JPanel bottom = new JPanel(new BorderLayout());
-        bottom.add(submit, BorderLayout.WEST);
-        bottom.add(diagnosisLabel, BorderLayout.CENTER);
+        JPanel bottom = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 2));
+        bottom.setOpaque(false);
+        bottom.add(submitPredictionBtn);
         panel.add(bottom, BorderLayout.SOUTH);
         return panel;
     }
 
     private JPanel attributionPanel() {
+        styleTable(attributionTable);
         attributionTable.setAutoCreateRowSorter(true);
         attributionTable.addMouseListener(new MouseAdapter() {
             public void mouseClicked(MouseEvent event) {
@@ -305,10 +425,11 @@ public final class ResearchPipelinePane extends JPanel {
             }
         });
         attributionTable.setToolTipText("Click a row to select that source line in the editor.");
-        JPanel panel = new JPanel(new BorderLayout());
+
+        styleTable(eventTable);
         eventTable.setAutoCreateRowSorter(true);
         eventTable.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);
-        int[] evWidths = {130, 105, 105, 75, 140, 480};
+        int[] evWidths = {120, 100, 100, 72, 136, 480};
         for (int i = 0; i < evWidths.length && i < eventTable.getColumnCount(); i++) {
             TableColumn col = eventTable.getColumnModel().getColumn(i);
             col.setPreferredWidth(evWidths[i]);
@@ -334,24 +455,32 @@ public final class ResearchPipelinePane extends JPanel {
                 }
             }
         });
-        javax.swing.JSplitPane split = new javax.swing.JSplitPane(javax.swing.JSplitPane.VERTICAL_SPLIT,
-                new JScrollPane(attributionTable), new JScrollPane(eventTable));
-        split.setResizeWeight(0.55);
+
+        JPanel topPane = new JPanel(new BorderLayout(0, 4));
+        topPane.add(sectionTitle("By source line"), BorderLayout.NORTH);
+        topPane.add(new JScrollPane(attributionTable), BorderLayout.CENTER);
+
+        JPanel bottomPane = new JPanel(new BorderLayout(0, 4));
+        bottomPane.add(sectionTitle("Stall events"), BorderLayout.NORTH);
+        bottomPane.add(new JScrollPane(eventTable), BorderLayout.CENTER);
+
+        JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, topPane, bottomPane);
+        split.setResizeWeight(0.52);
+        split.setBorder(BorderFactory.createEmptyBorder(6, 6, 6, 6));
+        JPanel panel = new JPanel(new BorderLayout());
         panel.add(split, BorderLayout.CENTER);
         return panel;
     }
 
     private JPanel explanationsPanel() {
-        JPanel panel = new JPanel(new BorderLayout(6, 6));
+        JPanel panel = new JPanel(new BorderLayout(0, 8));
         panel.setBorder(BorderFactory.createEmptyBorder(6, 6, 6, 6));
 
-        JPanel top = new JPanel(new BorderLayout(8, 0));
-        JPanel leftTop = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.LEFT, 4, 0));
-        leftTop.add(hideExplanations);
-        top.add(leftTop, BorderLayout.WEST);
-        explanationBanner.setBorder(BorderFactory.createEmptyBorder(0, 10, 0, 10));
-        explanationBanner.setFont(explanationBanner.getFont().deriveFont(Font.BOLD));
-        top.add(explanationBanner, BorderLayout.CENTER);
+        JPanel top = new JPanel(new BorderLayout(12, 0));
+        top.setOpaque(false);
+        explanationBanner.setFont(explanationBanner.getFont().deriveFont(Font.BOLD, 12f));
+        top.add(explanationBanner, BorderLayout.WEST);
+        top.add(hideExplanations, BorderLayout.EAST);
         panel.add(top, BorderLayout.NORTH);
 
         hideExplanations.addActionListener(event -> {
@@ -360,13 +489,14 @@ public final class ResearchPipelinePane extends JPanel {
             updateRowHeights();
         });
 
+        styleTable(explanationTable);
         explanationTable.setAutoCreateRowSorter(true);
         explanationTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        explanationTable.setRowHeight(56);
+        explanationTable.setRowHeight(52);
         explanationTable.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);
 
-        int[] prefWidths = {50, 130, 95, 230, 210, 65, 560, 520};
-        int[] minWidths  = {45, 110, 85, 180, 160, 50, 320, 280};
+        int[] prefWidths = {52, 115, 88, 210, 195, 65, 520, 480};
+        int[] minWidths  = {45, 95, 78, 160, 150, 50, 280, 240};
         for (int i = 0; i < prefWidths.length && i < explanationTable.getColumnCount(); i++) {
             TableColumn col = explanationTable.getColumnModel().getColumn(i);
             col.setPreferredWidth(prefWidths[i]);
@@ -401,13 +531,12 @@ public final class ResearchPipelinePane extends JPanel {
                 Component c = super.getTableCellRendererComponent(table, value, isSelected, hasFocus, row, column);
                 if (value instanceof StallCause) {
                     StallCause cause = (StallCause) value;
-                    setText(cause.name());
+                    setText(Theme.causeShortName(cause));
                     setHorizontalAlignment(SwingConstants.CENTER);
                     setFont(getFont().deriveFont(Font.BOLD));
                     if (!isSelected) {
-                        Color bg = CAUSE_COLORS.get(cause);
-                        if (bg != null) setBackground(bg);
-                        setForeground(Color.BLACK);
+                        setBackground(currentTheme.causeTint(cause));
+                        setForeground(currentTheme.cause(cause));
                     }
                 }
                 return c;
@@ -420,27 +549,26 @@ public final class ResearchPipelinePane extends JPanel {
             }
         });
 
-        JPanel detailCard = new JPanel(new BorderLayout(6, 4));
-        detailCard.setBorder(BorderFactory.createTitledBorder("Detailed breakdown"));
-        detailTitle.setFont(detailTitle.getFont().deriveFont(Font.BOLD, 12f));
+        detailTitle.setFont(detailTitle.getFont().deriveFont(Font.BOLD, 12.5f));
         detailCard.add(detailTitle, BorderLayout.NORTH);
 
         detailArea.setEditable(false);
         detailArea.setLineWrap(true);
         detailArea.setWrapStyleWord(true);
-        detailArea.setBackground(new Color(248, 248, 250));
-        detailArea.setBorder(BorderFactory.createEmptyBorder(4, 4, 4, 4));
-        detailCard.add(new JScrollPane(detailArea), BorderLayout.CENTER);
+        detailArea.setBorder(BorderFactory.createEmptyBorder(6, 8, 6, 8));
+        JScrollPane detailScroll = new JScrollPane(detailArea);
+        detailScroll.setBorder(null);
+        detailCard.add(detailScroll, BorderLayout.CENTER);
 
         JPanel bottomInfo = new JPanel(new GridLayout(2, 1, 4, 4));
-        bottomInfo.setBorder(BorderFactory.createEmptyBorder(4, 4, 4, 4));
+        bottomInfo.setOpaque(false);
         bottomInfo.add(detailStages);
         bottomInfo.add(detailHint);
         detailCard.add(bottomInfo, BorderLayout.SOUTH);
 
         JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT,
                 new JScrollPane(explanationTable), detailCard);
-        split.setResizeWeight(0.65);
+        split.setResizeWeight(0.64);
         panel.add(split, BorderLayout.CENTER);
         return panel;
     }
@@ -448,7 +576,7 @@ public final class ResearchPipelinePane extends JPanel {
     private void updateDetailSelection() {
         int selected = explanationTable.getSelectedRow();
         if (selected < 0 || selected >= explanations.size()) {
-            detailTitle.setText("Select a hazard to view detailed explanation");
+            detailTitle.setText("Select a hazard to view details");
             detailArea.setText("");
             detailStages.setText(" ");
             detailHint.setText(" ");
@@ -465,26 +593,31 @@ public final class ResearchPipelinePane extends JPanel {
         }
 
         if (hideExplanations.isSelected()) {
-            detailTitle.setText("<html><b>" + exp.hazardType + " (Quiz mode: explanation hidden)</b></html>");
-            detailArea.setText("Try to explain why this stall/flush occurred! Uncheck 'Hide explanations' to reveal the full breakdown, data flow stages, and optimization tips.");
+            detailTitle.setText(Theme.causeShortName(exp.hazardType) + " (Quiz mode)");
+            detailArea.setText("Explanation hidden in quiz mode. Uncheck 'Quiz mode' to reveal details and fix hints.");
             detailStages.setText("Data flow: [Hidden]");
-            detailHint.setText("Optimization tip: [Hidden]");
+            detailHint.setText("Fix hint: [Hidden]");
         } else {
-            detailTitle.setText("<html><b>" + exp.hazardType + ": " + escapeHtml(exp.summary) + "</b></html>");
+            detailTitle.setText("<html><b>" + Theme.causeShortName(exp.hazardType) + ":</b> " + escapeHtml(exp.summary) + "</html>");
             detailArea.setText(exp.detail);
             detailStages.setText("<html><b>Data flow:</b> " + (exp.producerReadyStage != null ? exp.producerReadyStage : "\u2014")
                     + " \u2192 " + (exp.consumerNeedStage != null ? exp.consumerNeedStage : "\u2014") + "</html>");
-            detailHint.setText("<html><b>Optimization tip:</b> " + escapeHtml(exp.fixHint) + "</html>");
+            detailHint.setText("<html><b>Tip:</b> " + escapeHtml(exp.fixHint) + "</html>");
         }
     }
 
     private JPanel designPanel() {
-        JPanel panel = new JPanel(new BorderLayout(4, 4));
+        JPanel panel = new JPanel(new BorderLayout(0, 6));
+        panel.setBorder(BorderFactory.createEmptyBorder(6, 6, 6, 6));
+        styleTable(designTable);
         designTable.setAutoCreateRowSorter(true);
         panel.add(new JScrollPane(designTable), BorderLayout.CENTER);
-        JButton export = new JButton("Export CSV");
-        export.addActionListener(event -> exportDesignCsv());
-        panel.add(export, BorderLayout.SOUTH);
+
+        exportDesignBtn.addActionListener(event -> exportDesignCsv());
+        JPanel footer = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 2));
+        footer.setOpaque(false);
+        footer.add(exportDesignBtn);
+        panel.add(footer, BorderLayout.SOUTH);
         return panel;
     }
 
@@ -499,66 +632,184 @@ public final class ResearchPipelinePane extends JPanel {
     }
 
     private void notifyConfigChanged() { if (listener != null) listener.configChanged(getConfig()); }
+
     private JPanel configPanel() {
-        JPanel panel = new JPanel(new GridLayout(0, 1, 3, 3));
-        panel.setPreferredSize(new Dimension(258, 310));
-        panel.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createTitledBorder("Pipeline configuration"),
-                BorderFactory.createEmptyBorder(5, 8, 8, 8)));
-        panel.add(new JLabel("Forwarding")); panel.add(forwarding);
-        panel.add(firstHalf);
-        panel.add(new JLabel("Branch resolution")); panel.add(branchStage);
-        panel.add(new JLabel("Branch policy")); panel.add(branchPolicy);
-        panel.add(new JLabel("Predictor table entries")); panel.add(predictorSize);
-        panel.add(delaySlot);
-        panel.add(darkTheme);
+        configCard.setPreferredSize(new Dimension(226, 360));
+
+        JLabel title = new JLabel("Configuration");
+        title.setFont(title.getFont().deriveFont(Font.BOLD, 13f));
+        title.setToolTipText("Changing configuration re-runs the same recorded trace.");
+        configCard.add(title, BorderLayout.NORTH);
+
+        JPanel form = new JPanel(new GridBagLayout());
+        form.setOpaque(false);
+        GridBagConstraints gbc = new GridBagConstraints();
+        gbc.gridx = 0;
+        gbc.weightx = 1.0;
+        gbc.fill = GridBagConstraints.HORIZONTAL;
+        gbc.anchor = GridBagConstraints.NORTHWEST;
+
+        int row = 0;
+        gbc.gridy = row++;
+        gbc.insets = new Insets(4, 0, 3, 0);
+        form.add(fieldLabel("Forwarding"), gbc);
+        gbc.gridy = row++;
+        gbc.insets = new Insets(0, 0, 8, 0);
+        form.add(forwarding, gbc);
+
+        gbc.gridy = row++;
+        gbc.insets = new Insets(0, 0, 10, 0);
+        form.add(firstHalf, gbc);
+
+        gbc.gridy = row++;
+        gbc.insets = new Insets(2, 0, 3, 0);
+        form.add(fieldLabel("Branch resolution"), gbc);
+        gbc.gridy = row++;
+        gbc.insets = new Insets(0, 0, 10, 0);
+        form.add(branchStage, gbc);
+
+        gbc.gridy = row++;
+        gbc.insets = new Insets(2, 0, 3, 0);
+        form.add(fieldLabel("Branch policy"), gbc);
+        gbc.gridy = row++;
+        gbc.insets = new Insets(0, 0, 10, 0);
+        form.add(branchPolicy, gbc);
+
+        gbc.gridy = row++;
+        gbc.insets = new Insets(2, 0, 3, 0);
+        form.add(fieldLabel("Predictor entries"), gbc);
+        gbc.gridy = row++;
+        gbc.insets = new Insets(0, 0, 10, 0);
+        form.add(predictorSize, gbc);
+
+        gbc.gridy = row++;
+        gbc.insets = new Insets(0, 0, 8, 0);
+        form.add(delaySlot, gbc);
+
+        gbc.gridy = row;
+        gbc.weighty = 1.0;
+        gbc.fill = GridBagConstraints.BOTH;
+        form.add(Box.createVerticalGlue(), gbc);
+
+        configCard.add(form, BorderLayout.CENTER);
+
+        JPanel footer = new JPanel(new BorderLayout());
+        footer.setOpaque(false);
+        footer.setBorder(BorderFactory.createEmptyBorder(8, 0, 0, 0));
+        footer.add(darkTheme, BorderLayout.WEST);
         darkTheme.addActionListener(event -> applyTheme(darkTheme.isSelected()));
-        return panel;
+        configCard.add(footer, BorderLayout.SOUTH);
+
+        return configCard;
+    }
+
+    private JLabel fieldLabel(String text) {
+        JLabel label = new JLabel(text);
+        label.setFont(label.getFont().deriveFont(Font.BOLD, 11f));
+        mutedLabels.add(label);
+        return label;
+    }
+
+    private static JLabel sectionTitle(String text) {
+        JLabel label = new JLabel(text);
+        label.setFont(label.getFont().deriveFont(Font.BOLD, 12f));
+        label.setBorder(BorderFactory.createEmptyBorder(2, 4, 2, 4));
+        return label;
+    }
+
+    private static void styleTable(JTable table) {
+        table.setRowHeight(26);
+        table.setIntercellSpacing(new Dimension(1, 1));
+        table.getTableHeader().setPreferredSize(new Dimension(0, 26));
+        table.getTableHeader().setReorderingAllowed(false);
     }
 
     /** Applies the selected palette to the complete analyzer, not only the pipeline canvas. */
     private void applyTheme(boolean dark) {
         Theme palette = dark ? Theme.dark() : Theme.light();
+        currentTheme = palette;
         diagram.setTheme(palette);
+        cpiStack.setTheme(palette);
         applyThemeTo(this, palette);
+
+        setBackground(palette.background);
+        summaryCard.setBackground(palette.surface);
+        summaryCard.setBorder(palette.cardBorder(7, 12, 7, 12));
         summaryLabel.setForeground(palette.text);
-        explanationBanner.setForeground(palette.mutedText);
-        detailArea.setBackground(palette.surface);
+
+        configCard.setBackground(palette.surface);
+        configCard.setBorder(palette.cardBorder(10, 12, 10, 12));
+
+        statsCard.setBackground(palette.surface);
+        statsCard.setBorder(palette.cardBorder(8, 12, 8, 12));
+
+        diagnosisBar.setBackground(palette.accentSurface);
+        diagnosisBar.setBorder(palette.cardBorder(4, 10, 4, 10));
+        diagnosisLabel.setForeground(palette.text);
+
+        detailCard.setBackground(palette.surface);
+        detailCard.setBorder(palette.cardBorder(8, 10, 8, 10));
+        detailArea.setBackground(palette.surfaceAlt);
         detailArea.setForeground(palette.text);
         detailArea.setCaretColor(palette.text);
-        for (JLabel label : causeLabels.values()) {
-            label.setForeground(dark ? palette.text : new Color(45, 50, 58));
-            label.setBackground(dark ? new Color(58, 67, 80) : new Color(245, 245, 248));
-        }
+
+        palette.styleButton(exportDesignBtn, false);
+        palette.styleButton(submitPredictionBtn, true);
+
+        explanationBanner.setForeground(explanations.isEmpty() ? palette.mutedText : palette.text);
+        cyclesValue.setForeground(palette.text);
+        cpiValue.setForeground(palette.accent);
+        for (JLabel muted : mutedLabels) muted.setForeground(palette.mutedText);
+        updateTabColors();
+        updateHazardChips(cpiStack.schedule);
+
+        if (themeListener != null) themeListener.themeChanged(palette);
         revalidate();
         repaint();
     }
 
+    private void updateTabColors() {
+        int sel = tabs.getSelectedIndex();
+        for (int i = 0; i < tabs.getTabCount(); i++) {
+            tabs.setBackgroundAt(i, currentTheme.background);
+            tabs.setForegroundAt(i, (currentTheme.dark && i == sel)
+                    ? new Color(25, 30, 38)
+                    : currentTheme.text);
+        }
+    }
+
     private void applyThemeTo(Component component, Theme palette) {
+        if (component == diagram || component instanceof PipelineDiagramPanel) {
+            return;
+        }
         if (component instanceof JTable) {
             JTable table = (JTable) component;
             table.setBackground(palette.surface);
             table.setForeground(palette.text);
             table.setGridColor(palette.grid);
-            table.setSelectionBackground(palette.dark ? new Color(58, 91, 126) : new Color(214, 231, 247));
+            table.setSelectionBackground(palette.selection);
             table.setSelectionForeground(palette.text);
             table.setFillsViewportHeight(true);
-            table.getTableHeader().setBackground(palette.dark ? new Color(53, 61, 74) : new Color(235, 239, 245));
+            table.getTableHeader().setBackground(palette.surfaceAlt);
             table.getTableHeader().setForeground(palette.text);
         } else if (component instanceof JTextArea) {
             JTextArea area = (JTextArea) component;
-            area.setBackground(palette.surface);
+            area.setBackground(palette.surfaceAlt);
             area.setForeground(palette.text);
             area.setCaretColor(palette.text);
-        } else if (component instanceof javax.swing.JScrollPane) {
+        } else if (component instanceof JScrollPane) {
             component.setBackground(palette.surface);
-            ((javax.swing.JScrollPane) component).getViewport().setBackground(palette.surface);
+            ((JScrollPane) component).setBorder(palette.cardBorder());
+            ((JScrollPane) component).getViewport().setBackground(palette.surface);
+        } else if (component instanceof JCheckBox) {
+            component.setBackground(palette.surface);
+            component.setForeground(palette.text);
         } else if (component instanceof javax.swing.AbstractButton) {
             component.setBackground(palette.surface);
             component.setForeground(palette.text);
         } else if (component instanceof JLabel) {
             component.setForeground(palette.text);
-            if (component.isOpaque()) component.setBackground(palette.surface);
+            if (component.isOpaque()) component.setBackground(palette.surfaceAlt);
         } else if (component instanceof JPanel || component instanceof JTabbedPane || component instanceof JSplitPane) {
             component.setBackground(palette.background);
             component.setForeground(palette.text);
@@ -570,34 +821,97 @@ public final class ResearchPipelinePane extends JPanel {
             for (Component child : ((java.awt.Container) component).getComponents()) applyThemeTo(child, palette);
         }
     }
+
     private JPanel statsPanel() {
-        JPanel panel = new JPanel(new BorderLayout(6, 2));
-        panel.setBorder(BorderFactory.createTitledBorder("Statistics"));
-        JPanel labels = new JPanel(new GridLayout(0, 2, 8, 2));
-        labels.add(cycles); labels.add(cpi);
-        for (StallCause cause : StallCause.values()) {
-            JLabel label = new JLabel(cause + ": 0", SwingConstants.CENTER);
-            label.setOpaque(true); label.setBackground(new Color(245, 245, 248));
-            causeLabels.put(cause, label); labels.add(label);
-        }
-        JScrollPane labelScroll = new JScrollPane(labels);
-        labelScroll.setBorder(null);
-        labelScroll.setPreferredSize(new Dimension(320, 76));
-        panel.add(labelScroll, BorderLayout.WEST);
-        panel.add(cpiStack, BorderLayout.CENTER);
-        panel.add(diagnosisLabel, BorderLayout.NORTH);
-        panel.setPreferredSize(new Dimension(900, 150));
-        return panel;
+        diagnosisBar.add(diagnosisLabel, BorderLayout.CENTER);
+        diagnosisBar.setVisible(false);
+        statsCard.add(diagnosisBar, BorderLayout.NORTH);
+
+        JPanel kpiRow = new JPanel();
+        kpiRow.setLayout(new BoxLayout(kpiRow, BoxLayout.X_AXIS));
+        kpiRow.setOpaque(false);
+
+        kpiRow.add(kpiTile("Cycles", cyclesValue));
+        kpiRow.add(Box.createHorizontalStrut(10));
+        kpiRow.add(kpiTile("CPI", cpiValue));
+        kpiRow.add(Box.createHorizontalStrut(12));
+
+        hazardChipsPanel.setOpaque(false);
+        updateHazardChips(null);
+        kpiRow.add(hazardChipsPanel);
+
+        statsCard.add(kpiRow, BorderLayout.WEST);
+        statsCard.add(cpiStack, BorderLayout.CENTER);
+        statsCard.setPreferredSize(new Dimension(900, 96));
+        return statsCard;
     }
 
-    private static void setComboHeight(JComboBox<?> combo) {
-        Dimension size = combo.getPreferredSize();
-        combo.setPreferredSize(new Dimension(Math.max(180, size.width), 26));
-        combo.setMaximumSize(new Dimension(Integer.MAX_VALUE, 26));
+    private JPanel kpiTile(String title, JLabel valueLabel) {
+        JPanel tile = new JPanel(new BorderLayout(0, 2));
+        tile.setOpaque(false);
+        JLabel caption = new JLabel(title.toUpperCase());
+        caption.setFont(caption.getFont().deriveFont(Font.BOLD, 10f));
+        caption.setForeground(currentTheme.mutedText);
+        mutedLabels.add(caption);
+        valueLabel.setFont(valueLabel.getFont().deriveFont(Font.BOLD, 18f));
+        tile.add(caption, BorderLayout.NORTH);
+        tile.add(valueLabel, BorderLayout.CENTER);
+        tile.setPreferredSize(new Dimension(74, 46));
+        return tile;
+    }
+
+    private void updateHazardChips(PipelineSchedule schedule) {
+        hazardChipsPanel.removeAll();
+        if (schedule == null) {
+            JLabel idle = pillLabel("No trace", currentTheme.surfaceAlt, currentTheme.mutedText);
+            hazardChipsPanel.add(idle);
+        } else {
+            StringBuilder tooltip = new StringBuilder("<html>");
+            int active = 0;
+            for (StallCause cause : StallCause.values()) {
+                int count = schedule.statistics().cyclesLostByCause.get(cause).intValue();
+                tooltip.append(Theme.causeShortName(cause)).append(": ").append(count).append("<br>");
+                if (count > 0) {
+                    active++;
+                    hazardChipsPanel.add(pillLabel(
+                            Theme.causeShortName(cause) + ": " + count,
+                            currentTheme.causeTint(cause),
+                            currentTheme.cause(cause)));
+                }
+            }
+            tooltip.append("</html>");
+            if (active == 0) {
+                JLabel clean = pillLabel("0 stalls", currentTheme.surfaceAlt, new Color(22, 163, 74));
+                clean.setToolTipText(tooltip.toString());
+                hazardChipsPanel.add(clean);
+            } else {
+                hazardChipsPanel.setToolTipText(tooltip.toString());
+            }
+        }
+        hazardChipsPanel.revalidate();
+        hazardChipsPanel.repaint();
+    }
+
+    private JLabel pillLabel(String text, Color bg, Color fg) {
+        JLabel label = new JLabel(text);
+        label.setOpaque(true);
+        label.setBackground(bg);
+        label.setForeground(fg);
+        label.setFont(label.getFont().deriveFont(Font.BOLD, 11.5f));
+        label.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(Theme.blend(bg, fg, 0.35), 1),
+                BorderFactory.createEmptyBorder(4, 9, 4, 9)));
+        return label;
+    }
+
+    private static void setControlHeight(Component comp, int height) {
+        Dimension size = comp.getPreferredSize();
+        comp.setPreferredSize(new Dimension(Math.max(160, size.width), height));
+        comp.setMaximumSize(new Dimension(Integer.MAX_VALUE, height));
     }
 
     private final class AttributionTableModel extends AbstractTableModel {
-        private final String[] columns = {"Source line", "Cycles lost", "LOAD_USE", "RAW_NO_FORWARD", "BRANCH_OPERAND", "CONTROL_FLUSH", "Producers", "Counterfactual"};
+        private final String[] columns = {"Line", "Lost", "Load-Use", "RAW", "Branch Op", "Flush", "Producers", "Resolution"};
         public int getRowCount() { return attribution == null ? 0 : attribution.lines.size(); }
         public int getColumnCount() { return columns.length; }
         public String getColumnName(int column) { return columns[column]; }
@@ -633,14 +947,14 @@ public final class ResearchPipelinePane extends JPanel {
     }
 
     private final class EventTableModel extends AbstractTableModel {
-        private final String[] columns = {"Cause", "Consumer line", "Producer line", "Register", "Counterfactual", "Why? (Explanation)"};
+        private final String[] columns = {"Cause", "Consumer", "Producer", "Reg", "Resolution", "Summary"};
         public int getRowCount() { return attribution == null ? 0 : attribution.events.size(); }
         public int getColumnCount() { return columns.length; }
         public String getColumnName(int column) { return columns[column]; }
         public Object getValueAt(int row, int column) {
             PipelineAttribution.StallEvent event = attribution.events.get(row);
             switch (column) {
-                case 0: return event.cause;
+                case 0: return Theme.causeShortName(event.cause);
                 case 1: return event.consumerLine;
                 case 2: return event.producerLine;
                 case 3: return event.register < 0 ? "\u2014" : event.register;
@@ -659,7 +973,7 @@ public final class ResearchPipelinePane extends JPanel {
     }
 
     private final class ExplanationTableModel extends AbstractTableModel {
-        private final String[] columns = {"Cycle", "Hazard type", "Stalls / Flushes", "Consumer", "Producer", "Register", "Why? (Summary)", "Fix hint"};
+        private final String[] columns = {"Cycle", "Hazard", "Penalty", "Consumer", "Producer", "Reg", "Summary", "Fix hint"};
         public int getRowCount() { return explanations.size(); }
         public int getColumnCount() { return columns.length; }
         public String getColumnName(int column) { return columns[column]; }
@@ -674,7 +988,7 @@ public final class ResearchPipelinePane extends JPanel {
                 case 3: return exp.consumerInstruction != null ? exp.consumerInstruction : "\u2014";
                 case 4: return exp.producerInstruction != null ? exp.producerInstruction : "\u2014";
                 case 5: return exp.register != null ? exp.register : "\u2014";
-                case 6: return hideExplanations.isSelected() ? "[Hidden - uncheck quiz mode to reveal]" : exp.summary;
+                case 6: return hideExplanations.isSelected() ? "[Hidden in quiz mode]" : exp.summary;
                 case 7: return hideExplanations.isSelected() ? "[Hidden]" : exp.fixHint;
                 default: return "";
             }
@@ -692,7 +1006,7 @@ public final class ResearchPipelinePane extends JPanel {
         Map<Integer,Integer> answers() { return new java.util.LinkedHashMap<Integer,Integer>(answers); }
         public int getRowCount() { return trace == null ? 0 : trace.entries.size(); }
         public int getColumnCount() { return 3; }
-        public String getColumnName(int column) { return new String[] {"Instruction", "Source line", "Predicted stall cycles"}[column]; }
+        public String getColumnName(int column) { return new String[] {"Instruction", "Line", "Predicted stalls"}[column]; }
         public Object getValueAt(int row, int column) {
             DynamicTraceRecorder.TraceEntry entry = trace.entries.get(row);
             if (column == 0) return entry.statement.getPrintableBasicAssemblyStatement();
@@ -710,53 +1024,111 @@ public final class ResearchPipelinePane extends JPanel {
 
     private static final class CpiStackPanel extends JPanel {
         private PipelineSchedule schedule;
-        private final Color[] colors = {new Color(255, 205, 120), new Color(255, 160, 160), new Color(205, 180, 255), new Color(150, 210, 255), new Color(190, 190, 190)};
-        void setStatistics(PipelineSchedule schedule) { this.schedule = schedule; repaint(); }
+        private Theme theme = Theme.light();
+
+        CpiStackPanel() {
+            setOpaque(false);
+        }
+
+        void setTheme(Theme theme) {
+            this.theme = theme == null ? Theme.light() : theme;
+            repaint();
+        }
+
+        void setStatistics(PipelineSchedule schedule) {
+            this.schedule = schedule;
+            repaint();
+        }
+
+        @Override
         protected void paintComponent(Graphics graphics) {
             super.paintComponent(graphics);
-            Graphics2D g = (Graphics2D) graphics;
-            g.setFont(g.getFont().deriveFont(Font.BOLD));
-            g.drawString("CPI stack (base 1.0 + lost cycles / instructions)", 8, 16);
-            int x = 8, y = 25, width = Math.max(80, getWidth() - 16), height = 22;
-            g.setColor(new Color(150, 185, 220)); g.fillRect(x, y, width, height);
+            Graphics2D g = (Graphics2D) graphics.create();
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+
+            int padX = 4;
+            int width = Math.max(100, getWidth() - padX * 2);
+
+            g.setFont(theme.small(getFont()).deriveFont(Font.BOLD, 11.5f));
+            g.setColor(theme.text);
+            g.drawString("CPI Breakdown", padX, 14);
+
+            String cpiLabel = schedule != null && schedule.statistics().instructionCount > 0
+                    ? String.format("%.3f CPI", schedule.statistics().cpi)
+                    : "Base 1.000";
+            FontMetrics fm = g.getFontMetrics();
+            g.setColor(theme.mutedText);
+            g.drawString(cpiLabel, padX + width - fm.stringWidth(cpiLabel), 14);
+
+            int barY = 22;
+            int barH = 16;
+            Color baseColor = theme.dark ? new Color(76, 130, 196) : new Color(96, 165, 250);
+            Color drainColor = theme.dark ? new Color(95, 108, 128) : new Color(203, 213, 225);
+
+            g.setColor(theme.surfaceAlt);
+            g.fillRoundRect(padX, barY, width, barH, 8, 8);
+
             if (schedule != null && schedule.statistics().instructionCount > 0) {
-                double unit = width / Math.max(1.0, schedule.statistics().cpi);
-                int[] used = new int[] {x + (int) unit}; // base CPI = 1.0
-                int fill = (int) Math.round(unit * 4.0 / schedule.statistics().instructionCount);
-                g.setColor(new Color(205, 215, 225)); g.fillRect(used[0], y, fill, height); used[0] += fill;
-                for (int i = 0; i < StallCause.values().length; i++) {
-                    int count = schedule.statistics().cyclesLostByCause.get(StallCause.values()[i]);
-                    int segment = (int) Math.round(unit * ((double) count / schedule.statistics().instructionCount));
-                    g.setColor(colors[i]); g.fillRect(used[0], y, segment, height); used[0] += segment;
+                java.awt.Shape oldClip = g.getClip();
+                g.clip(new RoundRectangle2D.Double(padX, barY, width, barH, 8, 8));
+
+                double totalCpi = Math.max(1.0, schedule.statistics().cpi);
+                double unit = width / totalCpi;
+                int cursor = padX;
+
+                int baseW = (int) Math.round(unit);
+                g.setColor(baseColor);
+                g.fillRect(cursor, barY, baseW, barH);
+                cursor += baseW;
+
+                int drainW = (int) Math.round(unit * (4.0 / schedule.statistics().instructionCount));
+                g.setColor(drainColor);
+                g.fillRect(cursor, barY, drainW, barH);
+                cursor += drainW;
+
+                StallCause[] causes = StallCause.values();
+                for (int i = 0; i < causes.length; i++) {
+                    int count = schedule.statistics().cyclesLostByCause.get(causes[i]);
+                    if (count <= 0) continue;
+                    int segW = Math.max(3, (int) Math.round(unit * ((double) count / schedule.statistics().instructionCount)));
+                    g.setColor(theme.cause(causes[i]));
+                    g.fillRect(cursor, barY, segW, barH);
+                    cursor += segW;
                 }
-                FontMetrics fm = g.getFontMetrics();
-                String cpiText = String.format("%.3f", schedule.statistics().cpi);
-                int baselineY = y + height + 16;
-                g.setColor(Color.DARK_GRAY);
-                g.drawString(cpiText, x, baselineY);
-                int legendX = x + fm.stringWidth(cpiText) + 16;
-                int currentY = baselineY;
-                int panelWidth = getWidth();
-                for (int i = 0; i < StallCause.values().length; i++) {
-                    StallCause cause = StallCause.values()[i];
-                    String text = cause.toString();
-                    int textWidth = fm.stringWidth(text);
-                    int itemWidth = 10 + 4 + textWidth;
-                    if (legendX > x && legendX + itemWidth > panelWidth - 8) {
-                        legendX = x;
-                        currentY += 18;
-                    }
-                    g.setColor(colors[i]);
-                    g.fillRect(legendX, currentY - 9, 10, 10);
-                    g.setColor(Color.DARK_GRAY);
-                    g.drawString(text, legendX + 14, currentY);
-                    legendX += itemWidth + 12;
-                }
+                g.setClip(oldClip);
             }
+
+            g.setColor(theme.border);
+            g.drawRoundRect(padX, barY, width, barH, 8, 8);
+
+            // Compact inline legend
+            int legendY = barY + barH + 17;
+            int lx = padX;
+            g.setFont(theme.small(getFont()));
+            FontMetrics lfm = g.getFontMetrics();
+            lx = drawLegendItem(g, lfm, lx, legendY, baseColor, "Base 1.0");
+            lx = drawLegendItem(g, lfm, lx, legendY, drainColor, "Drain");
+            for (StallCause cause : StallCause.values()) {
+                String label = Theme.causeShortName(cause);
+                int itemW = 10 + 4 + lfm.stringWidth(label) + 12;
+                if (lx > padX && lx + itemW > padX + width) break;
+                lx = drawLegendItem(g, lfm, lx, legendY, theme.cause(cause), label);
+            }
+
+            g.dispose();
+        }
+
+        private int drawLegendItem(Graphics2D g, FontMetrics fm, int x, int y, Color color, String text) {
+            g.setColor(color);
+            g.fillRoundRect(x, y - 8, 9, 9, 3, 3);
+            g.setColor(theme.mutedText);
+            g.drawString(text, x + 13, y);
+            return x + 13 + fm.stringWidth(text) + 12;
         }
     }
 
-    private static final class MultiLineCellRenderer extends JTextArea implements TableCellRenderer {
+    private final class MultiLineCellRenderer extends JTextArea implements TableCellRenderer {
         MultiLineCellRenderer() {
             setLineWrap(true);
             setWrapStyleWord(true);
@@ -774,8 +1146,8 @@ public final class ResearchPipelinePane extends JPanel {
                 setBackground(table.getSelectionBackground());
                 setForeground(table.getSelectionForeground());
             } else {
-                setBackground(row % 2 == 0 ? Color.WHITE : new Color(248, 249, 250));
-                setForeground(table.getForeground());
+                setBackground(row % 2 == 0 ? currentTheme.surface : currentTheme.surfaceAlt);
+                setForeground(currentTheme.text);
             }
             if (!text.isEmpty() && !text.equals("\u2014") && !text.startsWith("[Hidden")) {
                 setToolTipText("<html><body style='width: 380px; font-family: sans-serif; font-size: 11px;'>"
@@ -789,7 +1161,7 @@ public final class ResearchPipelinePane extends JPanel {
 
     private void updateRowHeights() {
         for (int row = 0; row < explanationTable.getRowCount(); row++) {
-            int rowHeight = 56;
+            int rowHeight = 52;
             for (int col = 6; col <= 7 && col < explanationTable.getColumnCount(); col++) {
                 TableCellRenderer renderer = explanationTable.getCellRenderer(row, col);
                 Component comp = explanationTable.prepareRenderer(renderer, row, col);
