@@ -266,6 +266,7 @@ PipeSight aims to make processor-level concepts less abstract by bringing togeth
 ## 👩‍💻 Author
 
 **Maimoona Zahid**
+**Tehreem Saeed**
 
 Computer Science Student | Developer | Interested in Computer Architecture, AI & Software Engineering
 
