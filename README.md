@@ -57,21 +57,16 @@ flowchart TD
 
 A processor pipeline divides instruction execution into stages, allowing multiple instructions to be processed at different stages simultaneously.
 
-PipeSight is associated with exploring this instruction flow.
+PipeSight helps you explore this instruction flow.
 
 ```mermaid
 flowchart LR
-    A["IF<br/>Instruction Fetch"] --> B["ID<br/>Instruction Decode"]
-    B --> C["EX<br/>Execute"]
-    C --> D["MEM<br/>Memory Access"]
-    D --> E["WB<br/>Write Back"]
-
-    style A fill:#dbeafe,stroke:#2563eb,color:#111
-    style B fill:#e0e7ff,stroke:#4f46e5,color:#111
-    style C fill:#ede9fe,stroke:#7c3aed,color:#111
-    style D fill:#fef3c7,stroke:#d97706,color:#111
-    style E fill:#dcfce7,stroke:#16a34a,color:#111
+    A["IF: Instruction Fetch"] --> B["ID: Instruction Decode"]
+    B --> C["EX: Execute"]
+    C --> D["MEM: Memory Access"]
+    D --> E["WB: Write Back"]
 ```
+
 
 | Stage | Name | Purpose |
 |---|---|---|
