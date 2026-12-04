@@ -18,7 +18,7 @@ The result is a cycle-by-cycle pipeline schedule with hazard explanations, sourc
 
 1. Open or write a MIPS assembly program in MARS.
 2. Assemble the program successfully.
-3. Select **Run → Pipeline Analyzer** (keyboard shortcut: **Ctrl+Shift+P**, where supported by the current MARS menu configuration).
+3. Select **Run → Pipeline Analyzer** (keyboard shortcut: **Ctrl/Cmd+Shift+P**, where supported by the current MARS menu configuration).
 4. Select **Analyze**. You can also choose a bundled program from **Samples**.
 5. Submit the prediction-first activity if it is shown. The schedule and analysis tabs then become available.
 
@@ -76,7 +76,11 @@ The test suite includes trace recorder, instruction metadata, hazard explanation
 - Results depend on the selected pipeline configuration and the dynamic path executed by the selected input.
 - A trace only represents the path taken for that run; it does not automatically cover every possible branch path or input.
 - The trace recorder has a configurable instruction cap. A trace marked as truncated must not be interpreted as a complete-program result.
-- Some uncommon coprocessor/FPU operations may be handled conservatively or remain unsupported by the timing model.
+- Floating point is modelled for register and condition-flag dependences (double-precision register pairs, one collapsed condition flag); FP unit latencies and multi-cycle multiply/divide are not modelled.
+- `syscall` is modelled as writing `$v0` only; services that return a value elsewhere (`$a0`, `$f0`) are not tracked.
+- Wrong-path instructions are not simulated (flushes are drawn as labelled bubbles; cycle counts and attribution are exact).
+- Branch outcome is inferred from the next fetched PC, so a branch whose target is the next instruction is treated as taken.
+- The exact model is specified in [`../docs/TIMING_MODEL.md`](../docs/TIMING_MODEL.md); how it was validated is in [`../EVALUATION.md`](../EVALUATION.md).
 - Memory alias analysis is conservative when distinct base registers prevent proving that two accesses are disjoint.
 - Memory addresses are available only when exposed by MARS during execution.
 - Instruction reordering verification checks selected architectural state for the tested input; it is not a proof of equivalence for all inputs, external I/O, or nondeterministic system calls.
@@ -87,4 +91,4 @@ For implementation history and known corrections, see `CHANGELOG.md`. For the lo
 
 ### Responsiveness on larger traces
 
-Trace capture and the expensive analysis passes run in a background worker so the Swing interface can repaint and remain interactive. The UI displays a progress state and installs completed results on Swing's event thread. For traces larger than 50,000 dynamic instructions, the analyzer omits counterfactual hardware-removability checks and the 18-configuration design-space comparison; the selected-configuration schedule, source attribution, and explanations remain available. The schedule itself is still held in memory, so the one-million-instruction recording cap is not a promise that every machine can analyze a trace of that size.
+Trace capture and the expensive analysis passes run in a background worker so the Swing interface can repaint and remain interactive. The UI displays a progress state and installs completed results on Swing's event thread. For traces larger than 50,000 dynamic instructions, the analyzer omits counterfactual hardware-removability checks and the 36-configuration design-space comparison; the selected-configuration schedule, source attribution, and explanations remain available. The schedule itself is still held in memory, so the one-million-instruction recording cap is not a promise that every machine can analyze a trace of that size.

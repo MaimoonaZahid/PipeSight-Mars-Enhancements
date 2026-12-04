@@ -181,19 +181,6 @@ public final class HazardExplainer {
                 fixHint = "Enable dynamic branch prediction (such as 2-bit predictor) to reduce mispredictions, enable delay slots, or resolve branches earlier in ID.";
                 break;
             }
-            case STRUCTURAL: {
-                stallCycles = inc.cycles;
-                readyStage = "resource in use";
-                needStage = "resource requested";
-                String waitWord = stallCycles == 1 ? "1 cycle." : stallCycles + " cycles.";
-                String instA = prodClean != null ? prodClean : "Previous instruction";
-                String instB = consClean != null ? consClean : "Current instruction";
-                summary = "`" + instA + "` and `" + instB + "` need the same hardware resource in the same cycle, so `"
-                        + instB + "` waits " + waitWord;
-                detail = "Structural hazard caused by hardware resource contention. Multiple pipeline stages requested access to the same functional unit or memory port simultaneously. Because the hardware cannot service both requests in parallel, one instruction must stall.";
-                fixHint = "Separate instruction and data memories (Harvard architecture), add extra register file ports, or reschedule instructions.";
-                break;
-            }
         }
 
         return new HazardExplanation(inc.cause, producerInst, prodLine, inc.producerIndex,

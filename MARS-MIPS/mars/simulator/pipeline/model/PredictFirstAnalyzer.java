@@ -177,18 +177,20 @@ public final class PredictFirstAnalyzer {
         return result;
     }
 
+    /**
+     * The model a student with the given misconception is effectively reasoning with. A mutant
+     * changes exactly one assumption of the configured machine and leaves everything else alone,
+     * so a mismatch can be attributed to that assumption alone.
+     */
     private static PipelineConfig configFor(PipelineConfig base, Mutant mutant) {
         switch (mutant) {
             case IGNORES_SAME_CYCLE_RF_WRITE:
-                return new PipelineConfig(PipelineConfig.ForwardingMode.NONE, false,
+                return new PipelineConfig(base.forwardingMode, false,
                         base.branchResolutionStage, base.branchPolicy, base.delaySlotEnabled, base.predictorTableSize);
             case NO_FORWARDING:
-                return new PipelineConfig(PipelineConfig.ForwardingMode.NONE, true,
+                return new PipelineConfig(PipelineConfig.ForwardingMode.NONE, base.regFileWritesFirstHalf,
                         base.branchResolutionStage, base.branchPolicy, base.delaySlotEnabled, base.predictorTableSize);
-            case FORGETS_HI_LO:
-                return new PipelineConfig(PipelineConfig.ForwardingMode.NONE, true,
-                        base.branchResolutionStage, base.branchPolicy, base.delaySlotEnabled, base.predictorTableSize);
-            default: return base;
+            default: return base; // FORGETS_HI_LO is applied by include(); the rest by counts()
         }
     }
 

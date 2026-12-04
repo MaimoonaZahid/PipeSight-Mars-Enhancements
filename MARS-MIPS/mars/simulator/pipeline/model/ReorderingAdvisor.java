@@ -357,6 +357,9 @@ public final class ReorderingAdvisor {
             try { memory.put(address, Integer.valueOf(Memory.getInstance().getByte(address.intValue()))); }
             catch (Exception ignored) { memory.put(address, Integer.valueOf(0)); }
         }
+        // Leave the global simulator clean so a later recording does not inherit this run's PC/registers.
+        RegisterFile.resetRegisters(); Coprocessor0.resetRegisters(); Coprocessor1.resetRegisters();
+        RegisterFile.initializeProgramCounter(Globals.getSettings().getStartAtMain());
         return new RunState(done, regs, memory, null);
     }
 

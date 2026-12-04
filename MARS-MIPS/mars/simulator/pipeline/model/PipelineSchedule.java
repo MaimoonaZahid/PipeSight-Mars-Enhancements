@@ -6,9 +6,33 @@ import java.util.List;
 
 import mars.simulator.pipeline.DynamicTraceRecorder;
 import mars.simulator.pipeline.InstructionInfo;
-import mars.simulator.pipeline.RegSet;
 
-/** Headless cycle-by-cycle schedule for a classic five-stage pipeline. */
+/**
+ * Headless cycle-by-cycle schedule for a classic five-stage pipeline.
+ *
+ * <p>The schedule is computed from three exact recurrences over the dynamic trace instead of by
+ * stepping a pipeline cycle by cycle. For dynamic instruction {@code i}:
+ * <pre>
+ *   F[i] = max(D[i-1], redirect[i])     first IF cycle (IF is free once i-1 has entered ID)
+ *   D[i] = max(F[i]+1, X[i-1])          first ID cycle (ID is free once i-1 has entered EX)
+ *   X[i] = first cycle after D[i] whose preceding ID cycle satisfies every data rule
+ * </pre>
+ * MEM and WB follow EX back to back, so an instruction retires in cycle {@code X[i]+2}. A control
+ * transfer that redirects fetch pushes {@code redirect[]} of the first instruction on the new path
+ * to (resolution cycle + 1). Because every cycle beyond N+4 is either a front-end gap
+ * ({@code D[i] - X[i-1]}, owned by the redirecting branch) or a data stall (one per cycle the
+ * instruction waits in ID, owned by the hazard that held it), cycle attribution is exact and
+ * needs no reconciliation step: the per-cause counts always sum to {@code total - (N+4)}.
+ *
+ * <p>A fixed-point note on delay slots: when the hardware has a delay slot and the trace contains
+ * it, the redirect applies to the instruction <em>after</em> the slot, so the slot hides one cycle
+ * of the penalty. A slot that is itself held in ID by a data hazard hides more, because the
+ * redirect is then no longer the binding constraint.
+ *
+ * <p>This is an independent re-derivation of the earlier cycle-stepping engine, validated by
+ * {@code test.pipeline.PipelineOracleDifferentialTest}, which compares it against a second,
+ * separately written reference on randomized programs over the whole configuration grid.
+ */
 public final class PipelineSchedule {
     /** One stage cell. A cell with instructionIndex -1 is a bubble. */
     public static final class Cell {
@@ -32,6 +56,12 @@ public final class PipelineSchedule {
         Hazard(StallCause c, int p, int x, int r) { cause=c; producer=p; consumer=x; register=r; }
     }
 
+    /** A labelled bubble to be drawn once the schedule length is known. */
+    private static final class Bubble {
+        final int cycle; final int stage; final Cell cell;
+        Bubble(int cycle, int stage, Cell cell) { this.cycle = cycle; this.stage = stage; this.cell = cell; }
+    }
+
     private final List<Cell[]> cycles;
     private final PipelineStatistics statistics;
 
@@ -45,113 +75,90 @@ public final class PipelineSchedule {
         if (trace == null || config == null) throw new IllegalArgumentException("trace and config are required");
         int n = trace.entries.size();
         InstructionInfo[] infos = new InstructionInfo[n];
-        Cell[] occupant = new Cell[n];
-        for (int i = 0; i < n; i++) {
-            infos[i] = InstructionInfo.analyze(trace.entries.get(i).statement);
-            occupant[i] = new Cell(i, null, -1, -1, -1);
-        }
-        Cell empty = new Cell(-1, null, -1, -1, -1);
-        List<Cell[]> rows = new ArrayList<Cell[]>();
-        int[] pipe = {-1, -1, -1, -1, -1}; // IF, ID, EX, MEM, WB
-        int next = 0;
-        if (n > 0) pipe[0] = next++;
-        int flush = 0;
-        int flushOwner = -1;
-        Cell pendingBubble = null; // bubble that occupies EX in the cycle after a data stall
+        for (int i = 0; i < n; i++) infos[i] = InstructionInfo.analyze(trace.entries.get(i).statement);
+
+        EnumMap<StallCause, Integer> lost = new EnumMap<StallCause, Integer>(StallCause.class);
+        for (StallCause cause : StallCause.values()) lost.put(cause, 0);
+        if (n == 0) return new PipelineSchedule(new ArrayList<Cell[]>(), new PipelineStatistics(0, 0, lost));
+
+        int[] F = new int[n], D = new int[n], X = new int[n];
+        int[] redirect = new int[n + 2];          // earliest legal IF cycle caused by a control transfer
+        int[] redirectOwner = new int[n + 2];     // the branch/jump that imposed it
+        java.util.Arrays.fill(redirectOwner, -1);
+        int[] lastWriter = new int[128];          // youngest earlier instruction writing each register
+        java.util.Arrays.fill(lastWriter, -1);
         boolean[] oneBit = new boolean[config.predictorTableSize];
         byte[] twoBit = new byte[config.predictorTableSize]; // 1 = weakly not taken
         for (int i = 0; i < twoBit.length; i++) twoBit[i] = 1;
-        EnumMap<StallCause, Integer> lost = new EnumMap<StallCause, Integer>(StallCause.class);
-        for (StallCause cause : StallCause.values()) lost.put(cause, 0);
-        int resolutionIndex = config.branchResolutionStage.ordinal() + 1; // ID=1, EX=2, MEM=3
+        List<Bubble> bubbles = new ArrayList<Bubble>();
 
-        int guard = Math.max(20, n * 30 + 20);
-        while (next < n || !empty(pipe)) {
-            Cell[] row = new Cell[5];
-            for (int s = 0; s < 5; s++) row[s] = pipe[s] < 0 ? empty : occupant[pipe[s]];
-            if (pipe[2] < 0 && pendingBubble != null) { row[2] = pendingBubble; }
-            pendingBubble = null;
+        for (int i = 0; i < n; i++) {
+            F[i] = i == 0 ? 0 : Math.max(D[i - 1], redirect[i]);
+            D[i] = i == 0 ? F[i] + 1 : Math.max(F[i] + 1, X[i - 1]);
 
-            Hazard hazard = pipe[1] < 0 ? null : hazardFor(pipe[1], pipe, infos, config);
-
-            // A branch resolves exactly once, in the cycle it occupies its resolution
-            // stage and can move on. A branch stalled in ID by an operand hazard has
-            // not resolved yet. Resolution is independent of data stalls on younger
-            // instructions (those are squashed if the branch is mispredicted).
-            int resolving = pipe[resolutionIndex];
-            boolean canResolve = resolving >= 0 && flush == 0 && !(resolutionIndex == 1 && hazard != null);
-            int penalty = canResolve ? controlPenalty(resolving, trace, infos, config, oneBit, twoBit) : 0;
-
-            if (penalty > 0) {
-                // Squash wrong-path work only: anything younger than the branch's
-                // delay slot (if the hardware has one). The slot itself is a
-                // correct-path instruction and stays in the pipe.
-                int keepUpTo = resolving + hiddenSlots(resolving, trace, config);
-                int discarded = 0;
-                for (int younger = 0; younger < resolutionIndex; younger++)
-                    if (pipe[younger] > keepUpTo) { pipe[younger] = -1; discarded++; row[younger] = empty; }
-                next -= discarded;
-                pipe[4] = pipe[3]; pipe[3] = pipe[2]; pipe[2] = pipe[1]; pipe[1] = pipe[0];
-                flush = penalty - 1;
-                flushOwner = resolving;
-                row[0] = cell(-1, StallCause.CONTROL_FLUSH, resolving, resolving, -1);
-                increment(lost, StallCause.CONTROL_FLUSH);
-                pipe[0] = next < n ? next++ : -1;
-            } else if (hazard != null) {
-                // The producer stays visible in EX this cycle; the bubble appears in
-                // EX on the next cycle, which is where a real pipeline shows it.
-                pendingBubble = cell(-1, hazard.cause, hazard.producer, hazard.consumer, hazard.register);
-                increment(lost, hazard.cause);
-                pipe[4] = pipe[3]; pipe[3] = pipe[2]; pipe[2] = -1;
-            } else {
-                pipe[4] = pipe[3]; pipe[3] = pipe[2]; pipe[2] = pipe[1]; pipe[1] = pipe[0];
-                if (flush > 0) {
-                    row[1] = cell(-1, StallCause.CONTROL_FLUSH, flushOwner, flushOwner, -1);
-                    increment(lost, StallCause.CONTROL_FLUSH);
-                    flush--;
-                    if (flush == 0) flushOwner = -1;
-                }
-                pipe[0] = next < n ? next++ : -1;
+            // Front-end gap: ID sat empty because the redirected fetch had not arrived yet.
+            if (i > 0 && D[i] > X[i - 1]) {
+                int owner = redirectOwner[i];
+                for (int c = X[i - 1]; c < D[i]; c++)
+                    bubbles.add(new Bubble(c, 1, cell(-1, StallCause.CONTROL_FLUSH, owner, owner, -1)));
+                lost.put(StallCause.CONTROL_FLUSH, lost.get(StallCause.CONTROL_FLUSH) + D[i] - X[i - 1]);
             }
-            rows.add(row);
-            if (--guard == 0) throw new IllegalStateException("pipeline schedule did not drain");
-        }
-        // A bubble created in the final cycles may still be pending; it is pure drain.
 
-        int total = rows.size();
-        int accounted = 0;
-        for (Integer value : lost.values()) accounted += value;
-        int expected = n == 0 ? 0 : total - (n + 4);
-        // A flush at the end of a trace can consume a cycle that would otherwise
-        // have been pipeline drain. Preserve exact CPI attribution by labeling
-        // otherwise-unattributed empty cells in that drain as control flushes.
-        if (accounted < expected) {
-            int need = expected - accounted;
-            for (Cell[] row : rows) for (int s = 0; s < 5 && need > 0; s++) {
-                if (row[s].instructionIndex < 0 && row[s].cause == null) {
-                    row[s] = cell(-1, StallCause.CONTROL_FLUSH, -1, -1, -1);
-                    increment(lost, StallCause.CONTROL_FLUSH);
-                    need--;
-                }
+            // Data stalls: the instruction waits in ID until its operands are legal. The producer
+            // stays visible in EX during the stall cycle; the bubble appears in EX one cycle later.
+            int t = D[i];
+            Hazard hazard;
+            while ((hazard = hazardAt(i, t, X, lastWriter, infos, config)) != null) {
+                bubbles.add(new Bubble(t + 1, 2,
+                        cell(-1, hazard.cause, hazard.producer, hazard.consumer, hazard.register)));
+                lost.put(hazard.cause, lost.get(hazard.cause) + 1);
+                t++;
             }
-            accounted = expected;
-        }
-        if (accounted > expected) {
-            // A control-transfer penalty near the end of a trace can overlap
-            // mandatory pipeline drain. Those cycles are not CPI loss beyond
-            // N+4, so remove their attribution while retaining the bubble.
-            for (int rowIndex = rows.size() - 1; rowIndex >= 0 && accounted > expected; rowIndex--)
-                for (int stage = 4; stage >= 0 && accounted > expected; stage--) {
-                    Cell old = rows.get(rowIndex)[stage];
-                    if (old.cause == StallCause.CONTROL_FLUSH) {
-                        rows.get(rowIndex)[stage] = cell(-1, null, old.producerIndex, old.consumerIndex, old.register);
-                        lost.put(StallCause.CONTROL_FLUSH, lost.get(StallCause.CONTROL_FLUSH) - 1);
-                        accounted--;
+            X[i] = t + 1;
+
+            // Control resolution. j/jal carry their target in the instruction word, so fetch is
+            // redirected after decode whatever stage conditional branches resolve in.
+            InstructionInfo info = infos[i];
+            if (info.isBranch || info.isJump) {
+                boolean directJump = info.isJump && info.reads.isEmpty();
+                int resolveStage = directJump ? 0 : config.branchResolutionStage.ordinal(); // ID, EX, MEM
+                int resolveCycle = X[i] - 1 + resolveStage;
+                int penalty = controlPenalty(i, trace, infos, config, oneBit, twoBit);
+                if (penalty > 0) {
+                    int successor = i + 1 + hiddenSlots(i, trace, config);
+                    if (successor < n && resolveCycle + 1 > redirect[successor]) {
+                        redirect[successor] = resolveCycle + 1;
+                        redirectOwner[successor] = i;
                     }
                 }
+            }
+            for (int register = 1; register < 128; register++)
+                if (info.writes.contains(register)) lastWriter[register] = i;
         }
-        if (accounted != expected)
-            throw new AssertionError("bubble accounting: " + accounted + " != " + expected
+
+        int total = X[n - 1] + 3;
+        Cell[] occupant = new Cell[n];
+        for (int i = 0; i < n; i++) occupant[i] = new Cell(i, null, -1, -1, -1);
+        Cell empty = new Cell(-1, null, -1, -1, -1);
+        List<Cell[]> rows = new ArrayList<Cell[]>(total);
+        for (int c = 0; c < total; c++) {
+            Cell[] row = new Cell[5];
+            java.util.Arrays.fill(row, empty);
+            rows.add(row);
+        }
+        for (int i = 0; i < n; i++) {
+            for (int c = F[i]; c < D[i]; c++) rows.get(c)[0] = occupant[i];
+            for (int c = D[i]; c < X[i]; c++) rows.get(c)[1] = occupant[i];
+            rows.get(X[i])[2] = occupant[i];
+            rows.get(X[i] + 1)[3] = occupant[i];
+            rows.get(X[i] + 2)[4] = occupant[i];
+        }
+        for (Bubble bubble : bubbles) rows.get(bubble.cycle)[bubble.stage] = bubble.cell;
+
+        int accounted = 0;
+        for (Integer value : lost.values()) accounted += value;
+        if (accounted != total - (n + 4))
+            throw new AssertionError("bubble accounting: " + accounted + " != " + (total - (n + 4))
                     + " total=" + total + " n=" + n + " causes=" + lost);
         return new PipelineSchedule(rows, new PipelineStatistics(n, total, lost));
     }
@@ -169,10 +176,6 @@ public final class PipelineSchedule {
 
     private static Cell cell(int index, StallCause cause, int producer, int consumer, int register) {
         return new Cell(index, cause, producer, consumer, register);
-    }
-    private static boolean empty(int[] pipe) { for (int value : pipe) if (value >= 0) return false; return true; }
-    private static void increment(EnumMap<StallCause, Integer> map, StallCause cause) {
-        map.put(cause, map.get(cause) + 1);
     }
 
     /** 1 if the hardware has a delay slot and the trace holds the slot after {@code index}. */
@@ -226,11 +229,13 @@ public final class PipelineSchedule {
     }
 
     /**
-     * Data hazard for the instruction in ID against the youngest in-flight
-     * writer of each register it reads (older writers of the same register are
-     * superseded and never matter). pipe[2..4] are EX, MEM, WB.
+     * Data hazard for {@code consumer} if it leaves ID after cycle {@code cycle}, evaluated against
+     * the youngest earlier writer of each register it reads (older writers of the same register are
+     * superseded and never matter). The producer's position follows from its EX cycle:
+     * EX at {@code cycle}, MEM at {@code cycle-1}, WB at {@code cycle-2}, retired before that.
      */
-    private static Hazard hazardFor(int consumer, int[] pipe, InstructionInfo[] infos, PipelineConfig config) {
+    private static Hazard hazardAt(int consumer, int cycle, int[] X, int[] lastWriter,
+                                   InstructionInfo[] infos, PipelineConfig config) {
         InstructionInfo c = infos[consumer];
         boolean needsInID = (c.isBranch || c.isJump)
                 && config.branchResolutionStage == PipelineConfig.BranchResolutionStage.ID;
@@ -238,34 +243,32 @@ public final class PipelineSchedule {
         boolean none = config.forwardingMode == PipelineConfig.ForwardingMode.NONE;
         for (int register = 1; register < 128; register++) {
             if (!c.reads.contains(register)) continue;
-            for (int stage = 2; stage <= 4; stage++) {
-                int producer = pipe[stage];
-                if (producer < 0 || !infos[producer].writes.contains(register)) continue;
-                InstructionInfo p = infos[producer];
-                // Youngest writer found: decide and stop looking at older ones.
-                StallCause cause = null;
-                if (stage == 4) {
-                    // Producer is in WB while the consumer reads in ID.
-                    if (!config.regFileWritesFirstHalf && !(needsInID && full))
-                        cause = StallCause.RAW_NO_FORWARD;
-                } else if (none) {
+            int producer = lastWriter[register];
+            if (producer < 0) continue;
+            int stage = 2 + (cycle - X[producer]);   // 2 = EX, 3 = MEM, 4 = WB, 5+ = retired
+            if (stage > 4) continue;
+            InstructionInfo p = infos[producer];
+            StallCause cause = null;
+            if (stage == 4) {
+                // Producer is in WB while the consumer reads in ID.
+                if (!config.regFileWritesFirstHalf && !(needsInID && full))
                     cause = StallCause.RAW_NO_FORWARD;
-                } else if (needsInID) {
-                    // Operand needed in ID: an EX producer has no result yet; a load in
-                    // MEM has no usable data yet; a non-load in MEM is in EX/MEM.
-                    if (stage == 2 || p.isLoad) cause = StallCause.BRANCH_OPERAND;
-                } else if (stage == 2) {
-                    if (p.isLoad) {
-                        boolean storeData = full && c.isStore && c.storeDataRegister == register
-                                && c.addressBaseRegister != register;
-                        if (!storeData) cause = StallCause.LOAD_USE;
-                    }
-                } else if (!full) { // EX_MEM_ONLY, producer in MEM: needs MEM/WB bypass
-                    cause = StallCause.RAW_NO_FORWARD;
+            } else if (none) {
+                cause = StallCause.RAW_NO_FORWARD;
+            } else if (needsInID) {
+                // Operand needed in ID: an EX producer has no result yet; a load in
+                // MEM has no usable data yet; a non-load in MEM is in EX/MEM.
+                if (stage == 2 || p.isLoad) cause = StallCause.BRANCH_OPERAND;
+            } else if (stage == 2) {
+                if (p.isLoad) {
+                    boolean storeData = full && c.isStore && c.storeDataRegister == register
+                            && c.addressBaseRegister != register;
+                    if (!storeData) cause = StallCause.LOAD_USE;
                 }
-                if (cause != null) return new Hazard(cause, producer, consumer, register);
-                break;
+            } else if (!full) { // EX_MEM_ONLY, producer in MEM: needs MEM/WB bypass
+                cause = StallCause.RAW_NO_FORWARD;
             }
+            if (cause != null) return new Hazard(cause, producer, consumer, register);
         }
         return null;
     }

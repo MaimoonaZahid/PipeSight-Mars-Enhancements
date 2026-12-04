@@ -78,7 +78,6 @@ public final class Theme {
             case RAW_NO_FORWARD: return "RAW";
             case BRANCH_OPERAND: return "Branch Op";
             case CONTROL_FLUSH: return "Flush";
-            case STRUCTURAL: return "Structural";
             default: return cause.name();
         }
     }

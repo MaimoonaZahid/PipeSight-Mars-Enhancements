@@ -1,298 +1,101 @@
-# 🚀 PipeSight — MARS MIPS Enhancements
 <p align="center">
-  <img src="assets/pipesight-banner.jpg"
-       width="100%"
-       alt="PipeSight">
-</p>### 🔍 See the Pipeline. Understand the Execution.
-
-**An enhanced MIPS simulation experience built around instruction execution, pipeline flow, and processor-level understanding.**
-
+  <img src="assets/pipesight-banner.jpg" width="100%" alt="PipeSight">
 </p>
 
----
+# PipeSight — a pipeline hazard analyzer for MARS
 
-## 🧠 About PipeSight
-
-**PipeSight** is a project built around the MARS MIPS Assembly environment, focused on exploring, understanding, and enhancing MIPS instruction execution and processor pipeline concepts.
-
-It bridges the gap between writing assembly code and understanding how instructions move through a processor's execution workflow, making low-level computer architecture concepts more approachable, observable, and easier to study.
-
-> **Don't just execute instructions — understand what happens inside.**
-
----
-## 🔬 PipeSight in Action
-
-PipeSight visualizes MIPS instruction execution across the five pipeline stages, providing an interactive view of instruction flow, hazards, and performance.
+**See the pipeline. Understand the stalls.** PipeSight extends the [MARS](http://courses.missouristate.edu/kenvollmar/mars/)
+MIPS simulator with a trace-driven five-stage pipeline analyzer built for teaching computer
+architecture: it runs a student's program in MARS, replays the executed instructions through a
+configurable pipeline model, and then explains *why* every lost cycle was lost.
 
 ![PipeSight Pipeline Analyzer](assets/analyzer.jpeg)
 
-PipeSight provides an interactive, trace-driven view of MIPS pipeline execution, allowing you to explore instruction flow, hazards, and processor performance.
+![PipeSight demo](assets/analyzer-demo.gif)
 
-![PipeSight Demo](assets/Analyzer.GIF%20(1).gif)
+## What it does
 
-### Key Capabilities
+| Capability | What you get |
+|---|---|
+| **Cycle-by-cycle pipeline diagram** | IF/ID/EX/MEM/WB for the instructions that actually executed, with stalls and flushes labelled by cause. |
+| **Exact cycle attribution** | Every cycle beyond N+4 is charged to one cause (load-use, RAW without forwarding, branch operand, control flush) and to a source line and producer. The counts always sum to the total. |
+| **Hazard explanations ("Why?")** | Plain-language account of each stall: which instruction, which register, which producer, and what would remove it. |
+| **Configurable machine** | Forwarding (full / EX/MEM-only / none), register-file write timing, branch resolution in ID/EX/MEM, stall / predict-not-taken / 1-bit / 2-bit prediction, delay slot. |
+| **Design-space sweep** | All 36 forwarding × resolution × policy combinations for the recorded trace, exportable as CSV. |
+| **Counterfactual attribution** | For each stall, would removing a specific piece of hardware remove it? |
+| **Predict-first exercises with misconception diagnosis** | Students predict stall counts before seeing the answer; mismatches are matched against single-assumption "misconception" models (e.g. *assumes forwarding removes every stall*). |
+| **Reordering advisor** | Finds a legal instruction reordering within a basic block that removes stalls, and verifies it by executing both versions in MARS and comparing final state. |
+| **Opt-in local study logging** | Anonymous, local-only JSONL export for classroom studies (`STUDY.md`). |
 
-- **5-Stage Pipeline Visualization** — IF, ID, EX, MEM, WB
-- **Cycle Navigation** — Explore execution cycle by cycle
-- **Hazard Analysis** — Visualize load-use hazards
-- **Forwarding Configuration** — Explore forwarding behavior
-- **Branch Controls** — Configure branch resolution and policies
-- **Performance Metrics** — Analyze cycles, CPI, and pipeline behavior
-- **Interactive Analysis** — Animation, source attribution, and execution explanations
----
-## ✨ Project Highlights
+PipeSight is a *timing analyzer over a recorded trace*, not a cycle-stepped processor: MARS still
+executes the program, and results describe the one dynamic path that run took.
 
-- ⚙️ **MIPS Execution** — Work with MIPS assembly programs and execution workflows.
-- 🔬 **Pipeline Exploration** — Explore instruction progression through processor pipeline stages.
-- 🧩 **Architecture Enhancements** — Extend the original MARS environment with additional project enhancements.
-- 📚 **Learning-Oriented Design** — Make computer architecture and processor behavior easier to understand.
-- 🧪 **Testing Support** — Includes project testing utilities and scripts.
-- 🛠️ **Developer-Friendly Setup** — Organized source code, documentation, and execution scripts.
+## Quick start
 
----
-
-## 🏗️ System Architecture
-
-The following diagram illustrates the high-level workflow of PipeSight.
-
-```mermaid
-flowchart TD
-    A["📝 MIPS Assembly Program"] --> B["⚙️ PipeSight / MARS Environment"]
-    B --> C["🔍 Instruction Processing"]
-    C --> D["🧠 Execution & Pipeline Workflow"]
-    D --> E["📊 Execution Results"]
-    E --> F["📚 Analysis & Learning"]
-
-    style A fill:#dbeafe,stroke:#2563eb,color:#111
-    style B fill:#ede9fe,stroke:#7c3aed,color:#111
-    style C fill:#fef3c7,stroke:#d97706,color:#111
-    style D fill:#dcfce7,stroke:#16a34a,color:#111
-    style E fill:#fce7f3,stroke:#db2777,color:#111
-    style F fill:#e0f2fe,stroke:#0284c7,color:#111
-```
-
----
-
-## 🔄 MIPS Pipeline Overview
-
-A processor pipeline divides instruction execution into stages, allowing multiple instructions to be processed at different stages simultaneously.
-
-PipeSight helps you explore this instruction flow.
-
-```mermaid
-flowchart LR
-    A["IF: Instruction Fetch"] --> B["ID: Instruction Decode"]
-    B --> C["EX: Execute"]
-    C --> D["MEM: Memory Access"]
-    D --> E["WB: Write Back"]
-```
-
-
-| Stage | Name | Purpose |
-|---|---|---|
-| IF | Instruction Fetch | Fetches the instruction from memory |
-| ID | Instruction Decode | Decodes the instruction and reads operands |
-| EX | Execute | Performs operations or calculates addresses |
-| MEM | Memory Access | Accesses data memory when required |
-| WB | Write Back | Writes results to registers |
-
----
-
-## 🔬 Instruction Execution Flow
-
-```mermaid
-flowchart TD
-    A["Start Execution"] --> B["Fetch Instruction"]
-    B --> C["Decode Instruction"]
-    C --> D["Execute Operation"]
-    D --> E{"Memory Operation?"}
-    E -- Yes --> F["Access Memory"]
-    E -- No --> G["Prepare Result"]
-    F --> H["Write Back"]
-    G --> H
-    H --> I{"More Instructions?"}
-    I -- Yes --> B
-    I -- No --> J["Execution Complete"]
-
-    style A fill:#dbeafe,stroke:#2563eb,color:#111
-    style D fill:#ede9fe,stroke:#7c3aed,color:#111
-    style E fill:#fef3c7,stroke:#d97706,color:#111
-    style J fill:#dcfce7,stroke:#16a34a,color:#111
-```
-
----
-
-## 📂 Project Structure
-
-```text
-PipeSight/
-│
-├── MARS-MIPS/
-│   ├── Source Code
-│   ├── MARS Components
-│   ├── Documentation
-│   └── Pipeline / Enhancement Modules
-│
-├── mips1.asm
-├── run_mars.bat
-├── run_tests.sh
-│
-├── BUILDING.md
-├── CHANGELOG.md
-├── STUDY.md
-├── .gitignore
-│
-└── README.md
-```
-
----
-
-## ⚡ Getting Started
-
-### 1️⃣ Clone the Repository
+Requires a **JDK 11+** (a JRE is not enough) and, for the GUI, a desktop session.
 
 ```bash
 git clone https://github.com/MaimoonaZahid/PipeSight-Mars-Enhancements.git
-```
-
-### 2️⃣ Navigate to the Project
-
-```bash
 cd PipeSight-Mars-Enhancements
+./run_mars.sh            # Linux / macOS      (Windows: run_mars.bat)
 ```
 
-### 3️⃣ Explore the Project
+In MARS: write or open a program → **Assemble** → **Run ▸ Pipeline Analyzer** (Ctrl/Cmd+Shift+P) →
+**Analyze**, or pick a bundled program from **Samples**. Details: [`MARS-MIPS/README-PIPELINE.md`](MARS-MIPS/README-PIPELINE.md).
 
-Review the build instructions:
+## How it works
 
-```text
-BUILDING.md
+```mermaid
+flowchart LR
+    A["MIPS program<br/>(MARS assembles & executes)"] --> B["DynamicTraceRecorder<br/>executed instructions,<br/>branch outcomes, addresses"]
+    B --> C["InstructionInfo<br/>register / HI-LO / FP-flag<br/>reads & writes"]
+    C --> D["PipelineSchedule<br/>exact IF/ID/EX/MEM/WB<br/>cycles for a PipelineConfig"]
+    D --> E["Analyses<br/>attribution · explanations ·<br/>design space · predict-first ·<br/>reordering advisor"]
+    E --> F["Swing UI in MARS"]
 ```
 
-Explore project notes and learning material:
+The model is specified precisely in [`docs/TIMING_MODEL.md`](docs/TIMING_MODEL.md): three recurrences for
+the IF/ID/EX cycle of each instruction, a table of data-hazard rules, and the control-hazard rules.
 
-```text
-STUDY.md
-```
+## Validation
 
-Review project changes:
-
-```text
-CHANGELOG.md
-```
-
----
-
-## ▶️ Running PipeSight
-
-### Windows
-
-Use the provided launcher:
-
-```text
-run_mars.bat
-```
-
-You can also open the MARS project files and assembly programs using the appropriate MARS environment.
-
-### MIPS Assembly
-
-The repository includes an example assembly program:
-
-```text
-mips1.asm
-```
-
-Open it within MARS and run it to explore MIPS program execution.
-
----
-
-## 🧪 Testing
-
-PipeSight includes a test script to help verify project functionality.
-
-From an environment that supports Bash:
+The timing model is checked against a second, independently written reference on 216,000 random
+program × configuration pairs with zero mismatches; the reordering advisor's 927 proposals on random
+aliasing-heavy blocks were all state-equivalent when executed in MARS; seeded bugs in the engine are
+caught 5 times out of 5. The process also found and fixed eight defects, listed with their effects in
+[`EVALUATION.md`](EVALUATION.md), which also states what has *not* been evaluated (notably, no
+learning-outcome study yet).
 
 ```bash
-bash run_tests.sh
+./run_tests.sh      # builds, runs 18 test classes, exits non-zero on any failure
+./run_eval.sh       # regenerates the evaluation tables
 ```
 
-Review the output to check the test results.
+## Repository layout
 
----
+```text
+MARS-MIPS/                  MARS 4.5 sources plus the pipeline package
+  mars/simulator/pipeline/    recorder, instruction semantics, model, analyses, UI
+  test/pipeline/              tests (plain Java mains; no framework needed)
+docs/TIMING_MODEL.md        specification of the model
+EVALUATION.md               validation methodology and results
+STUDY.md                    local study-logging schema and privacy behaviour
+BUILDING.md  CHANGELOG.md   build instructions, change history
+run_mars.sh / run_mars.bat  launchers      run_tests.sh / run_eval.sh   tests and tables
+```
 
-## 🎯 Project Goals
+## Limitations
 
-- Strengthen understanding of MIPS architecture.
-- Explore instruction processing and execution.
-- Understand processor pipeline concepts.
-- Improve the learning experience through simulation and experimentation.
-- Extend the MARS environment through project enhancements.
+A teaching model, by design: no caches, structural hazards, exceptions or multi-cycle multiply/divide;
+one dynamic path per run; wrong-path fetches are not simulated; branch outcomes are inferred from the
+next fetched PC. The full list is in `docs/TIMING_MODEL.md` §5.
 
----
+## Authors
 
-## 🛠️ Technologies & Environment
+**Maimoona Zahid** and **Tehreem Saeed**.
 
-| Technology | Purpose |
-|---|---|
-| MIPS Assembly | Low-level programming and instruction experimentation |
-| MARS | MIPS assembly simulation environment |
-| Java | Runtime environment for Java-based components |
-| Shell / Batch Scripts | Automation, execution and testing |
-| Git & GitHub | Version control and collaboration |
+## License
 
----
-
-## 📖 Documentation
-
-| File | Description |
-|---|---|
-| [`BUILDING.md`](BUILDING.md) | Build and setup instructions |
-| [`STUDY.md`](STUDY.md) | Study notes and project learning material |
-| [`CHANGELOG.md`](CHANGELOG.md) | Project changes and enhancements |
-
----
-
-## 🌱 Why PipeSight?
-
-Computer architecture is easier to understand when theoretical concepts become observable workflows.
-
-PipeSight aims to make processor-level concepts less abstract by bringing together MIPS assembly, simulation, pipeline concepts, and hands-on experimentation in one project environment.
-
-**From assembly instructions to processor insight.**
-
----
-
-## 👩‍💻 Author
-
-**Maimoona Zahid**
-
-Computer Science Student | Developer | Interested in Computer Architecture, AI & Software Engineering
-
-**Tehreem Saeed**
-
-Computer Science Student | Developer | Interested in Computer Architecture, AI & Software Engineering
-
----
-
-## ⭐ Support the Project
-
-If you find PipeSight interesting, consider giving the repository a ⭐ on GitHub.
-
-Explore it. Run it. Understand what's happening beneath the code.
-
----
-
-<p align="center">
-
-### 🚀 PipeSight
-
-**See the Pipeline. Understand the Execution.**
-## 📄 License
-
-The original MARS software is distributed under the MIT License.
-See [`MARS-MIPS/license.txt`](MARS-MIPS/license.txt) for the original license and copyright information.
-
-Licensing terms for PipeSight's original enhancements are not yet separately specified.
-
-</p>
+The original MARS software is MIT-licensed by its authors; see
+[`MARS-MIPS/license.txt`](MARS-MIPS/license.txt). PipeSight's additions are released under the MIT License
+([`LICENSE`](LICENSE)). If you use PipeSight in academic work, please cite it via [`CITATION.cff`](CITATION.cff).

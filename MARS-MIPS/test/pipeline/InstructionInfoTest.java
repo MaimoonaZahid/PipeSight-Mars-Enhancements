@@ -67,7 +67,7 @@ public class InstructionInfoTest {
         expect("mtc1", new int[] {1, 1}, new int[] {1}, new int[] {65});
         expect("teq", new int[] {1, 2}, new int[] {1, 2}, new int[] {});
         expect("teqi", new int[] {1, 2}, new int[] {1}, new int[] {});
-        expect("syscall", new int[] {}, new int[] {2, 4, 5, 6, 7}, new int[] {});
+        expect("syscall", new int[] {}, new int[] {2, 4, 5, 6, 7}, new int[] {2});
         expect("nop", new int[] {}, new int[] {}, new int[] {});
 
         InstructionInfo nop = InstructionInfo.analyze(statement("nop", new int[] {}));

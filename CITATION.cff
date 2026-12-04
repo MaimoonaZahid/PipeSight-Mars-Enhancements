@@ -1,0 +1,11 @@
+cff-version: 1.2.0
+message: "If you use PipeSight, please cite it as below."
+title: "PipeSight: a trace-driven pipeline hazard analyzer for MARS"
+type: software
+authors:
+  - family-names: Zahid
+    given-names: Maimoona
+  - family-names: Saeed
+    given-names: Tehreem
+repository-code: "https://github.com/MaimoonaZahid/PipeSight-Mars-Enhancements"
+license: MIT

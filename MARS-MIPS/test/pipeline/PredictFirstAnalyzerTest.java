@@ -26,18 +26,35 @@ public final class PredictFirstAnalyzerTest {
                 PipelineConfig.BranchResolutionStage.ID, PipelineConfig.BranchPolicy.PREDICT_NOT_TAKEN,
                 false, 8);
         List<List<DynamicTraceRecorder.TraceEntry>> fixtures = fixtures();
+        PipelineConfig exMem = new PipelineConfig(PipelineConfig.ForwardingMode.EX_MEM_ONLY, true,
+                PipelineConfig.BranchResolutionStage.ID, PipelineConfig.BranchPolicy.PREDICT_NOT_TAKEN, false, 8);
+        for (PipelineConfig machine : new PipelineConfig[] {config, exMem}) {
+            for (PredictFirstAnalyzer.Mutant source : PredictFirstAnalyzer.Mutant.values()) {
+                boolean observable = false;
+                List<Map<Integer,Integer>> answers = new ArrayList<Map<Integer,Integer>>();
+                for (List<DynamicTraceRecorder.TraceEntry> fixture : fixtures) {
+                    Map<Integer,Integer> predicted = predictionMap(fixture, machine, source);
+                    answers.add(predicted);
+                    if (!predicted.equals(truth(fixture, machine))) observable = true;
+                }
+                PredictFirstAnalyzer.Diagnosis diagnosis = diagnose(fixtures, answers, machine);
+                if (observable)
+                    check(diagnosis.bestMatches.contains(source) && diagnosis.bestMatches.size() == 1,
+                            "mutant " + source + " on " + machine.forwardingMode + " diagnosed as " + diagnosis.bestMatches);
+                else
+                    System.out.println("  (" + source + " is not observable on " + machine.forwardingMode
+                            + " with these fixtures; correctly not asserted)");
+            }
+        }
         int[][] matrix = new int[PredictFirstAnalyzer.Mutant.values().length][PredictFirstAnalyzer.Mutant.values().length];
         for (PredictFirstAnalyzer.Mutant source : PredictFirstAnalyzer.Mutant.values()) {
             List<Map<Integer,Integer>> answers = new ArrayList<Map<Integer,Integer>>();
             for (List<DynamicTraceRecorder.TraceEntry> fixture : fixtures)
-                answers.add(predictionMap(fixture, config, source));
-            PredictFirstAnalyzer.Diagnosis diagnosis = diagnose(fixtures, answers, config);
-            for (PredictFirstAnalyzer.Mutant match : diagnosis.bestMatches)
+                answers.add(predictionMap(fixture, exMem, source));
+            for (PredictFirstAnalyzer.Mutant match : diagnose(fixtures, answers, exMem).bestMatches)
                 matrix[source.ordinal()][match.ordinal()]++;
-            check(diagnosis.bestMatches.size() == 1 && diagnosis.bestMatches.get(0) == source,
-                    "mutant " + source + " diagnosed as " + diagnosis.bestMatches);
         }
-        System.out.println("PredictFirst confusion matrix (rows=generated, columns=diagnosed):");
+        System.out.println("PredictFirst confusion matrix on EX/MEM-only (rows=generated, columns=diagnosed):");
         for (int row = 0; row < matrix.length; row++) {
             System.out.println(PredictFirstAnalyzer.Mutant.values()[row] + " " + Arrays.toString(matrix[row]));
         }
@@ -123,6 +140,12 @@ public final class PredictFirstAnalyzerTest {
         fixtures.add(trace(entry(0, "add", new int[] {1, 2, 3}, false), entry(1, "add", new int[] {4, 1, 5}, false), entry(2, "nop", new int[] {0, 0, 0}, false)));
         fixtures.add(trace(entry(0, "beq", new int[] {1, 1, 1}, true), entry(1, "nop", new int[] {0, 0, 0}, false), entry(2, "nop", new int[] {0, 0, 0}, false)));
         fixtures.add(trace(entry(0, "mult", new int[] {1, 2, 0}, false), entry(1, "mflo", new int[] {3, 0, 0}, false), entry(2, "nop", new int[] {0, 0, 0}, false)));
+        // distance-3 RAW: the only pattern where same-cycle register-file timing matters
+        fixtures.add(trace(entry(0, "add", new int[] {1, 2, 3}, false), entry(1, "nop", new int[] {0, 0, 0}, false),
+                entry(2, "nop", new int[] {0, 0, 0}, false), entry(3, "add", new int[] {4, 1, 5}, false)));
+        // HI/LO with a one-instruction gap: stalls on EX/MEM-only and no-forwarding machines
+        fixtures.add(trace(entry(0, "mult", new int[] {1, 2, 0}, false), entry(1, "nop", new int[] {0, 0, 0}, false),
+                entry(2, "mflo", new int[] {3, 0, 0}, false), entry(3, "nop", new int[] {0, 0, 0}, false)));
         return fixtures;
     }
 

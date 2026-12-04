@@ -1,5 +1,34 @@
 # Changelog
 
+## Pre-submission audit (differential validation)
+
+Found by comparing the model with an independent reference on 216,000 random schedules (see
+`EVALUATION.md` for method and results) and by targeted probes. All have regression tests.
+
+* **`j` was free.** Plain `j` was classified with `jump=false`, so it never redirected fetch (cost 0 cycles in
+  every configuration). The earlier "j/jal cost 1 cycle" entry below was true only for `jal`.
+* **`j`/`jal` now resolve after decode** (ID) whatever stage conditional branches use, as documented. Previously they
+  resolved in the configured stage (2-3 real cycles accounted as 1, reconciled by relabelling unrelated cells).
+* **`PipelineSchedule` rewritten** from a cycle-stepping state machine to exact recurrences (`docs/TIMING_MODEL.md`).
+  Cycle attribution is exact by construction, so the reconciliation step is gone. Fixes: a delay-slot instruction
+  with a data hazard was waved through when its branch flushed; the flush bubble could overwrite the target's ID cell
+  under MEM resolution. Public API and `Cell` contract are unchanged.
+* **Instruction semantics:** `madd/maddu/msub/msubu` read HI/LO; `syscall` writes `$v0`; `c.eq/lt/le.{s,d}` write a
+  FP condition flag and read their operands; `bc1t/bc1f/movf/movt` read it; double-precision operations
+  (`.d`, `ldc1/sdc1`, `cvt`, `floor/ceil/round/trunc.w.d`) track both halves of the register pair.
+* **Predict-first mutants:** `IGNORES_SAME_CYCLE_RF_WRITE` and `FORGETS_HI_LO` replaced the student's forwarding mode
+  with "none"; each mutant now changes exactly one assumption. The confusion-matrix test checks observable mutants
+  on two machines instead of one.
+* **Recorder determinism:** a recording now starts from a clean register file and the program entry point.
+  Previously the first recording after `verifySources` returned 0 instructions.
+* **Test infrastructure:** `run_tests.sh` could never fail (each test was piped through `tail`) and was not
+  executable in git; it now reports per-class PASS/FAIL and exits non-zero on failure. Added `run_mars.sh`,
+  `run_eval.sh`, `.gitattributes`, CI.
+* **New tests:** `PipelineOracleDifferentialTest`, `InstructionSemanticsRegressionTest`,
+  `PredictFirstMutantValidityTest`, `ReorderingAdvisorFuzzTest`.
+* **Docs:** README rewritten and corrected (broken markup, GIF filename); the design space is 36 configurations, not 18;
+  `docs/TIMING_MODEL.md` and `EVALUATION.md` added; MIT licence added for the PipeSight additions.
+
 ## Correctness review fixes
 
 Model (`PipelineSchedule`): STALL now charges every branch (it was identical to predict-not-taken);
@@ -105,7 +134,7 @@ for compatibility:
 - `MARS-MIPS/mars/simulator/pipeline/PipelineVisualPanel.java`
 
 No files were deleted and no Git history was rewritten. Existing tracked
-compiled `.class` files and unrelated working-tree changes were left in place.
+unrelated working-tree changes were left in place (compiled `.class` files are ignored by `.gitignore` and not tracked).
 
 ## Known limitations
 

@@ -21,13 +21,24 @@ import mars.mips.instructions.Instruction;
  * separate id ranges: FPRs are 64..95 and CP0 registers are 96..127.</p>
  *
  * <p>Syscall is intentionally modeled conservatively as reading $v0 and
- * $a0-$a3 because the selected service is runtime data and is not available
- * from the instruction itself.</p>
+ * $a0-$a3 and as writing $v0 (the result register of every value-returning
+ * service) because the selected service is runtime data and is not available
+ * from the instruction itself. Services that return a value in another register
+ * ($a0 for the random-number services, $f0 for the floating-point services) are
+ * not modeled as writes.</p>
+ *
+ * <p>Floating point: double-precision operations (<code>.d</code> arithmetic, compares,
+ * conversions to/from double, <code>ldc1</code>/<code>sdc1</code>) occupy an even/odd
+ * register pair, so both halves are recorded. The eight MIPS condition flags are
+ * collapsed into one pseudo-register ({@link #FCC}); this can only add dependences
+ * between compares and flag consumers, never hide one.</p>
  */
 public final class InstructionInfo {
     public static final int ZERO = 0;
     public static final int HI = 32;
     public static final int LO = 33;
+    /** Pseudo-register for the coprocessor-1 condition flag(s) written by c.cond.fmt and read by bc1t/bc1f/movf/movt. */
+    public static final int FCC = 34;
     public static final int FPR_BASE = 64;
     public static final int CP0_BASE = 96;
 
@@ -83,6 +94,7 @@ public final class InstructionInfo {
                 reads = addGpr(reads, 5);
                 reads = addGpr(reads, 6);
                 reads = addGpr(reads, 7);
+                writes = addGpr(writes, 2);
                 break;
             case JUMP:
                 break;
@@ -103,6 +115,7 @@ public final class InstructionInfo {
                 break;
             case BRANCH:
                 reads = addRegisterOperands(reads, statement, instruction);
+                if (FLAG_READERS.contains(instruction.getName().toLowerCase())) reads = addGpr(reads, FCC);
                 break;
             case BRANCH_LINK:
                 reads = addRegisterOperands(reads, statement, instruction);
@@ -141,8 +154,17 @@ public final class InstructionInfo {
             case HI_LO_MULTIPLY:
                 reads = addOperand(reads, statement, instruction, 0, false);
                 reads = addOperand(reads, statement, instruction, 1, false);
+                if (ACCUMULATING.contains(instruction.getName().toLowerCase())) {
+                    // madd/maddu/msub/msubu add to or subtract from the existing HI:LO.
+                    reads = addGpr(reads, HI);
+                    reads = addGpr(reads, LO);
+                }
                 writes = addGpr(writes, HI);
                 writes = addGpr(writes, LO);
+                break;
+            case FP_COMPARE:
+                reads = addRegisterOperands(reads, statement, instruction);
+                writes = addGpr(writes, FCC);
                 break;
             case ALU_DEST_SOURCE:
                 writes = addOperand(writes, statement, instruction, 0, true);
@@ -177,7 +199,27 @@ public final class InstructionInfo {
                 reads = addRegisterOperands(reads, statement, instruction);
                 break;
         }
+        String name = instruction.getName().toLowerCase();
+        if (classification.kind != Kind.BRANCH && FLAG_READERS.contains(name)) {
+            reads = addGpr(reads, FCC);                       // movf/movt (and .s/.d forms)
+        }
+        reads = widen(reads, DOUBLE_SOURCES.contains(name));
+        writes = widen(writes, DOUBLE_DESTINATIONS.contains(name));
         return new InstructionInfo(reads, writes, classification, data, base);
+    }
+
+    /** A double occupies FPR n and n+1; add the odd partner of every even FPR in the set. */
+    private static RegSet widen(RegSet set, boolean isDouble) {
+        if (!isDouble) {
+            return set;
+        }
+        RegSet result = set;
+        for (int register = FPR_BASE; register < FPR_BASE + 32; register += 2) {
+            if (set.contains(register)) {
+                result = result.add(register + 1);
+            }
+        }
+        return result;
     }
 
     public static boolean hasExplicitClassification(BasicInstruction instruction) {
@@ -289,7 +331,7 @@ public final class InstructionInfo {
         NONE, NOP, ALU_DEST_SOURCE, ALU_DEST_SOURCES, READ_SOURCES, LOAD, LOAD_LEFT_RIGHT,
         STORE, STORE_CONDITIONAL, BRANCH, BRANCH_LINK, JUMP, JUMP_REGISTER,
         JUMP_LINK, JUMP_LINK_REGISTER, HI_LO_WRITE, HI_LO_READ, HI_LO_MULTIPLY,
-        COP0_FROM, COP0_TO, COP1_FROM, COP1_TO, SYSCALL
+        COP0_FROM, COP0_TO, COP1_FROM, COP1_TO, SYSCALL, FP_COMPARE
     }
 
     static final class Classification {
@@ -347,7 +389,7 @@ public final class InstructionInfo {
         Map<String, Classification> map = new HashMap<String, Classification>();
         put(map, c(Kind.NOP), "nop");
         put(map, c(Kind.SYSCALL), "syscall");
-        put(map, c(Kind.JUMP), "j");
+        put(map, jump(false), "j");
         put(map, jump(true), "jal");
         put(map, jumpRegister(false), "jr");
         put(map, jumpRegister(true), "jalr");
@@ -370,7 +412,8 @@ public final class InstructionInfo {
         put(map, c(Kind.ALU_DEST_SOURCE), "clo", "clz", "lui", "movf", "movt", "mov.d", "mov.s", "abs.d", "abs.s", "neg.d", "neg.s", "sqrt.d", "sqrt.s", "floor.w.d", "floor.w.s", "ceil.w.d", "ceil.w.s", "round.w.d", "round.w.s", "trunc.w.d", "trunc.w.s", "cvt.d.s", "cvt.d.w", "cvt.s.d", "cvt.s.w", "cvt.w.d", "cvt.w.s");
         put(map, c(Kind.ALU_DEST_SOURCES), "add", "sub", "addu", "subu", "and", "or", "nor", "xor", "mul", "sll", "sllv", "srl", "srlv", "sra", "srav", "slt", "sltu", "addi", "addiu", "andi", "ori", "xori", "slti", "sltiu", "movn", "movz", "add.d", "add.s", "sub.d", "sub.s", "mul.d", "mul.s", "div.d", "div.s", "movf.d", "movf.s", "movt.d", "movt.s", "movn.d", "movn.s", "movz.d", "movz.s");
         put(map, c(Kind.READ_SOURCES), "teq", "tge", "tgeu", "tlt", "tltu", "tne", "teqi", "tgei", "tgeiu", "tlti", "tltiu", "tnei");
-        put(map, c(Kind.NONE), "break", "eret", "c.eq.d", "c.eq.s", "c.le.d", "c.le.s", "c.lt.d", "c.lt.s");
+        put(map, c(Kind.NONE), "break", "eret");
+        put(map, c(Kind.FP_COMPARE), "c.eq.d", "c.eq.s", "c.le.d", "c.le.s", "c.lt.d", "c.lt.s");
         return Collections.unmodifiableMap(map);
     }
 
@@ -381,4 +424,21 @@ public final class InstructionInfo {
     }
 
     private static final Map<String, Classification> CLASSIFICATIONS = buildClassifications();
+
+    private static final java.util.Set<String> ACCUMULATING = names("madd", "maddu", "msub", "msubu");
+    private static final java.util.Set<String> FLAG_READERS = names("bc1t", "bc1f", "movf", "movt",
+            "movf.s", "movt.s", "movf.d", "movt.d");
+    /** Mnemonics whose FP source operands are doubles (even/odd pairs). */
+    private static final java.util.Set<String> DOUBLE_SOURCES = names(
+            "add.d", "sub.d", "mul.d", "div.d", "sqrt.d", "abs.d", "neg.d", "mov.d",
+            "movf.d", "movt.d", "movn.d", "movz.d", "c.eq.d", "c.le.d", "c.lt.d",
+            "cvt.s.d", "cvt.w.d", "floor.w.d", "ceil.w.d", "round.w.d", "trunc.w.d", "sdc1");
+    /** Mnemonics whose FP destination operand is a double (even/odd pair). */
+    private static final java.util.Set<String> DOUBLE_DESTINATIONS = names(
+            "add.d", "sub.d", "mul.d", "div.d", "sqrt.d", "abs.d", "neg.d", "mov.d",
+            "movf.d", "movt.d", "movn.d", "movz.d", "cvt.d.s", "cvt.d.w", "ldc1");
+
+    private static java.util.Set<String> names(String... values) {
+        return Collections.unmodifiableSet(new java.util.HashSet<String>(java.util.Arrays.asList(values)));
+    }
 }

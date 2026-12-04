@@ -69,6 +69,12 @@ public final class DynamicTraceRecorder implements Observer {
         boolean completed = false;
         try {
             Globals.program = program;
+            // A trace must depend only on the program, never on what ran before it: start from a
+            // clean register file and the program's entry point.
+            RegisterFile.resetRegisters();
+            Coprocessor0.resetRegisters();
+            Coprocessor1.resetRegisters();
+            RegisterFile.initializeProgramCounter(Globals.getSettings().getStartAtMain());
             Memory memory = Memory.getInstance();
             memory.addObserver(this);
             observing = true;
