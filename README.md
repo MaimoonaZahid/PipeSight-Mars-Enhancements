@@ -87,6 +87,53 @@ attribution is exact. `j`/`jal` redirect after decode; conditional branches and 
 configured stage; a delay slot hides one cycle of any penalty. The implementation is
 `mars/simulator/pipeline/model/PipelineSchedule.java`; its javadoc states the data-hazard rules.
 
+## System Architecture
+
+The following diagram illustrates how PipeSight transforms an executed MIPS program into detailed pipeline analysis and visual feedback.
+
+```mermaid
+flowchart TD
+    A(["🚀 MIPS Assembly Program"]) --> B["MARS Simulator<br/>Assemble and Execute"]
+    
+    B --> C["DynamicTraceRecorder<br/>Capture executed instructions,<br/>branch outcomes and memory addresses"]
+    
+    C --> D["InstructionInfo<br/>Identify register reads and writes,<br/>HI/LO and floating-point dependencies"]
+    
+    D --> E["PipelineSchedule<br/>Generate exact IF · ID · EX · MEM · WB cycles<br/>using the selected PipelineConfig"]
+    
+    E --> F["Pipeline Analysis Engine"]
+    
+    F --> G["Hazard Detection<br/>RAW · Load-Use · Branch Dependencies"]
+    F --> H["Cycle Attribution<br/>Identify the cause of every lost cycle"]
+    F --> I["Design-Space Exploration<br/>Compare forwarding and branch policies"]
+    F --> J["Instruction Reordering Advisor<br/>Find and verify faster instruction sequences"]
+    
+    G --> K["Analysis Results"]
+    H --> K
+    I --> K
+    J --> K
+    
+    K --> L["Pipeline Visualization<br/>Cycle-by-cycle diagram with stalls and flushes"]
+    
+    L --> M["MARS Swing User Interface"]
+    
+    M --> N(["📊 Interactive Pipeline Analysis"])
+    
+    classDef start fill:#16324F,stroke:#38BDF8,color:#FFFFFF,stroke-width:2px
+    classDef process fill:#E0F2FE,stroke:#0284C7,color:#0C2942,stroke-width:1.5px
+    classDef engine fill:#DBEAFE,stroke:#2563EB,color:#172554,stroke-width:2px
+    classDef analysis fill:#F3E8FF,stroke:#9333EA,color:#3B0764,stroke-width:1.5px
+    classDef result fill:#DCFCE7,stroke:#16A34A,color:#14532D,stroke-width:2px
+    
+    class A,N start
+    class B,C,D,E process
+    class F engine
+    class G,H,I,J analysis
+    class K,L,M result
+    
+    linkStyle default stroke:#64748B,stroke-width:1.5px
+```
+
 ## Repository layout
 
 ```text
