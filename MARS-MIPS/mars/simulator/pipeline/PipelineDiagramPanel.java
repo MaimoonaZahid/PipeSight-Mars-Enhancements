@@ -267,6 +267,10 @@ public final class PipelineDiagramPanel extends JPanel {
         theme.styleButton(restart, false);
         theme.styleButton(back, false);
         theme.styleButton(play, true);
+        Dimension playPauseSize = play.getPreferredSize();
+        int pauseWidth = play.getFontMetrics(play.getFont()).stringWidth("Pause")
+                + play.getInsets().left + play.getInsets().right;
+        play.setPreferredSize(new Dimension(Math.max(playPauseSize.width, pauseWidth), playPauseSize.height));
         theme.styleButton(forward, false);
         speedSlider.setBackground(theme.surface);
         cycleScrubber.setBackground(theme.surface);
