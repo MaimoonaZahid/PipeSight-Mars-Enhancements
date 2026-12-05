@@ -203,6 +203,27 @@ public final class ResearchPipelineDialog extends JDialog {
         toolbar.repaint();
     }
 
+    /** The program MARS should hold once a recording finishes (recording clears global memory). */
+    private MIPSprogram programToRestore;
+
+    /**
+     * Recording leaves MARS memory and registers cleared. Put the student's assembled program back
+     * so that Run/Step in MARS still executes it after the analyzer has been used.
+     */
+    private void restoreMarsState() {
+        Globals.program = programToRestore;
+        if (programToRestore == null || !mars.venus.FileStatus.isAssembled()) return;
+        try {
+            DynamicTraceRecorder.restoreAssembledState(programToRestore,
+                    mars.venus.RunAssembleAction.getMIPSprogramsToAssemble(),
+                    mars.venus.RunAssembleAction.getExtendedAssemblerEnabled(),
+                    mars.venus.RunAssembleAction.getWarningsAreErrors());
+        } catch (mars.ProcessingException e) {
+            JOptionPane.showMessageDialog(this, "The analyzer could not restore your assembled program. "
+                    + "Please assemble again before running.", "Pipeline Analyzer", JOptionPane.WARNING_MESSAGE);
+        }
+    }
+
     private void analyzeCurrentProgram() {
         try {
             // Assembly remains on the EDT because MARS owns editor and assembler UI state.
@@ -212,6 +233,7 @@ public final class ResearchPipelineDialog extends JDialog {
             }
             MIPSprogram program = Globals.program;
             if (program == null) throw new IllegalStateException("No assembled program is available.");
+            programToRestore = program;
             startTraceCapture(program, "Recording trace...");
         } catch (Exception exception) {
             showFailure("Pipeline analysis failed", exception);
@@ -220,6 +242,7 @@ public final class ResearchPipelineDialog extends JDialog {
 
     private void loadSample(PipelineSamples.Sample sample) {
         try {
+            programToRestore = Globals.program;   // the student's program, not the sample
             Globals.program = PipelineSamples.assemble(sample);
             startTraceCapture(Globals.program, "Recording sample...");
         } catch (Exception exception) {
@@ -235,10 +258,11 @@ public final class ResearchPipelineDialog extends JDialog {
         analysisWorker = new SwingWorker<DynamicTraceRecorder.TraceResult, Void>() {
             @Override protected DynamicTraceRecorder.TraceResult doInBackground() throws Exception {
                 DynamicTraceRecorder.TraceResult recorded = new DynamicTraceRecorder().record(program);
-                if (recorded.exception != null) throw new IllegalStateException(recorded.exception.getMessage());
+                if (recorded.exception != null) throw new IllegalStateException(recorded.incompleteReason());
                 return recorded;
             }
             @Override protected void done() {
+                restoreMarsState();
                 if (generation != analysisGeneration || isCancelled()) return;
                 try {
                     trace = get();

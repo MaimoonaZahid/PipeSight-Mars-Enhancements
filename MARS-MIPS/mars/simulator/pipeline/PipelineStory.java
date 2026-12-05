@@ -29,10 +29,16 @@ public final class PipelineStory {
         return previous + Math.max(0.0, Math.min(1.0, progress)) * (current - previous);
     }
 
+    /** Short header marker for a trace that is not a complete run; empty string for a complete one. */
+    public static String incompleteBanner(DynamicTraceRecorder.TraceResult trace) {
+        return trace != null && trace.incompleteReason() != null ? "INCOMPLETE RUN \u00b7 " : "";
+    }
+
     public static String summary(DynamicTraceRecorder.TraceResult trace, PipelineSchedule schedule) {
         if (trace == null || schedule == null) return "No analysis yet. Choose Analyze or Samples to begin.";
         int n = trace.entries.size();
         StringBuilder result = new StringBuilder();
+        if (trace.incompleteReason() != null) result.append("INCOMPLETE RUN: ").append(trace.incompleteReason()).append(' ');
         result.append(n).append(" instructions, ").append(schedule.totalCycles()).append(" cycles, CPI ")
                 .append(String.format("%.3f", schedule.statistics().cpi)).append(". ");
         int totalLost = 0;

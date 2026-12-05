@@ -39,6 +39,7 @@ import mars.simulator.pipeline.model.PipelineStage;
  */
 public class PipelineOracleDifferentialTest {
     static int failures = 0;
+    static long backwardBranches = 0, backwardTaken = 0, calls = 0, returns = 0;
     static int printed = 0;
     static final java.util.Map<String, Integer> byKind = new java.util.TreeMap<String, Integer>();
 
@@ -56,6 +57,7 @@ public class PipelineOracleDifferentialTest {
         int storeData = -1, base = -1;
         boolean taken;            // intended outcome (conditional branches)
         int targetIndex = -1;     // static index of the label
+        boolean fixedTarget;      // loop/call targets must not be clamped to the exit sequence
         boolean control() { return branch || jump; }
     }
 
@@ -80,6 +82,13 @@ public class PipelineOracleDifferentialTest {
                     dyn.add(ops.get((pcs[i] - TEXT_BASE) >> 2));
                 }
                 checkRecorder(asm, trace, dyn);
+                boolean[] tk = takenFromPcs(dyn, pcs, trace.delayedBranching);
+                for (int i = 0; i < dyn.size(); i++) {
+                    Op o = dyn.get(i);
+                    if (o.branch && o.targetIndex <= ((pcs[i] - TEXT_BASE) >> 2)) { backwardBranches++; if (tk[i]) backwardTaken++; }
+                    if (o.jump && !o.jumpRegister && o.writes.length > 0) calls++;
+                    if (o.jumpRegister) returns++;
+                }
                 for (ForwardingMode f : ForwardingMode.values())
                     for (boolean fh : new boolean[] {true, false})
                         for (BranchResolutionStage st : BranchResolutionStage.values())
@@ -98,7 +107,8 @@ public class PipelineOracleDifferentialTest {
             throw new AssertionError(failures + " oracle mismatch(es); see output above");
         }
         System.out.println("PipelineOracleDifferentialTest: PASS (" + programs + " programs, "
-                + schedules + " schedules, seed " + seed + ")");
+                + schedules + " schedules, seed " + seed + "; coverage: " + backwardBranches
+                + " dynamic backward branches (" + backwardTaken + " taken), " + calls + " jal, " + returns + " jr)");
     }
 
     // ------------------------------------------------------------------ reference model
@@ -149,8 +159,22 @@ public class PipelineOracleDifferentialTest {
         if (lost != s.totalCycles() - (n + 4)) fail(asm, cfg, "cycle accounting: lost " + lost + " vs " + (s.totalCycles() - (n + 4)));
     }
 
+    /** Outcome of every dynamic conditional branch, read off the executed PC sequence. */
+    static boolean[] takenFromPcs(List<Op> dyn, int[] pcs, boolean delayedTrace) {
+        int n = dyn.size();
+        boolean[] taken = new boolean[n];
+        for (int i = 0; i < n; i++) {
+            Op o = dyn.get(i);
+            if (!o.branch) continue;
+            int succ = i + 1 + (delayedTrace ? 1 : 0);
+            taken[i] = succ < n && pcs[succ] == TEXT_BASE + 4 * o.targetIndex;
+        }
+        return taken;
+    }
+
     static int[] reference(List<Op> dyn, int[] pcs, PipelineConfig cfg, boolean delayedTrace) {
         int n = dyn.size();
+        boolean[] takenDyn = takenFromPcs(dyn, pcs, delayedTrace);
         int[] F = new int[n], D = new int[n], X = new int[n];
         int[] redirect = new int[n + 2];
         boolean[] oneBit = new boolean[cfg.predictorTableSize];
@@ -178,17 +202,17 @@ public class PipelineOracleDifferentialTest {
             } else {
                 switch (cfg.branchPolicy) {
                     case STALL: base = dist; break;
-                    case PREDICT_NOT_TAKEN: base = o.taken ? dist : 0; break;
+                    case PREDICT_NOT_TAKEN: base = takenDyn[i] ? dist : 0; break;
                     default: {
                         int slot = (pcs[i] >>> 2) % cfg.predictorTableSize;
                         boolean predicted;
-                        if (cfg.branchPolicy == BranchPolicy.ONE_BIT) { predicted = oneBit[slot]; oneBit[slot] = o.taken; }
+                        if (cfg.branchPolicy == BranchPolicy.ONE_BIT) { predicted = oneBit[slot]; oneBit[slot] = takenDyn[i]; }
                         else {
                             predicted = twoBit[slot] >= 2;
-                            if (o.taken && twoBit[slot] < 3) twoBit[slot]++;
-                            if (!o.taken && twoBit[slot] > 0) twoBit[slot]--;
+                            if (takenDyn[i] && twoBit[slot] < 3) twoBit[slot]++;
+                            if (!takenDyn[i] && twoBit[slot] > 0) twoBit[slot]--;
                         }
-                        base = predicted == o.taken ? 0 : dist;
+                        base = predicted == takenDyn[i] ? 0 : dist;
                     }
                 }
             }
@@ -233,12 +257,15 @@ public class PipelineOracleDifferentialTest {
             fail(asm, null, "generated program did not complete cleanly");
             return;
         }
+        int[] pcs = new int[dyn.size()];
+        for (int i = 0; i < pcs.length; i++) pcs[i] = trace.entries.get(i).pc;
+        boolean[] truth = takenFromPcs(dyn, pcs, trace.delayedBranching);
         for (int i = 0; i < dyn.size(); i++) {
             Op o = dyn.get(i);
             if (o.branch) {
                 Boolean got = trace.entries.get(i).isTaken();
-                if (got == null || got.booleanValue() != o.taken)
-                    fail(asm, null, "recorder taken flag for dynamic instr " + i + " (" + o.text + "): " + got + " vs intended " + o.taken);
+                if (got == null || got.booleanValue() != truth[i])
+                    fail(asm, null, "recorder taken flag for dynamic instr " + i + " (" + o.text + "): " + got + " vs PC-derived " + truth[i]);
             }
             mars.simulator.pipeline.InstructionInfo info = mars.simulator.pipeline.InstructionInfo.analyze(trace.entries.get(i).statement);
             for (int r : o.reads) if (r != 0 && !info.reads.contains(r)) fail(asm, null, "InstructionInfo missing read r" + r + " of " + o.text);
@@ -259,13 +286,49 @@ public class PipelineOracleDifferentialTest {
             ops.add(o);
             lastWasControl = o.control();
         }
-        // The slot after a trailing control op, then exit.
         if (lastWasControl) { Op n = new Op(); n.text = "nop"; ops.add(n); }
+        // Padding keeps every clamped branch target at least 3 instructions away, so a branch outcome
+        // can always be read off the PC sequence (target == the instruction after a delay slot cannot).
+        for (int i = 0; i < 3; i++) { Op nop = new Op(); nop.text = "nop"; ops.add(nop); }
+        // Forward branches in the prefix may land at most at the start of region 2, never inside a loop.
+        int region2 = ops.size();
+        for (Op o : ops) if (o.control() && o.targetIndex > region2) o.targetIndex = region2;
+
+        // Region 2: plain ops, counted loops (backward branch) and calls.
+        boolean wantsCall = rnd.nextInt(3) > 0;
+        int blocks = 1 + rnd.nextInt(3);
+        List<Op> calls = new ArrayList<Op>();
+        for (int b = 0; b < blocks; b++) {
+            int kind = rnd.nextInt(3);
+            if (kind == 0) {                                   // counted loop, 1..4 iterations
+                Op init = new Op(); init.text = "addiu $17, $zero, " + (1 + rnd.nextInt(4));
+                init.writes = new int[] {17}; ops.add(init);
+                int head = ops.size();
+                int bodyOps = 1 + rnd.nextInt(3);
+                for (int i = 0; i < bodyOps; i++) ops.add(random(rnd, ops.size(), true, false)); // plain ops only
+                Op dec = new Op(); dec.text = "addiu $17, $17, -1"; dec.reads = new int[] {17}; dec.writes = new int[] {17}; ops.add(dec);
+                Op br = new Op(); br.text = "bne $17, $zero, "; br.branch = true; br.reads = new int[] {17, 0};
+                br.targetIndex = head; br.fixedTarget = true; ops.add(br);
+                ops.add(random(rnd, ops.size(), true, false));      // delay slot / fall-through op
+            } else if (kind == 1 && wantsCall && calls.size() < 2) {
+                Op jal = new Op(); jal.text = "jal "; jal.jump = true; jal.writes = new int[] {31};
+                jal.fixedTarget = true; jal.targetIndex = -2;       // patched below to the function label
+                ops.add(jal); calls.add(jal);
+                ops.add(random(rnd, ops.size(), true, false));      // delay slot / return point
+            } else {
+                ops.add(random(rnd, ops.size(), true, false));
+            }
+        }
         Op li = new Op(); li.text = "addiu $v0, $zero, 10"; li.writes = new int[] {2}; ops.add(li);
         Op sc = new Op(); sc.text = "syscall"; sc.reads = new int[] {2, 4, 5, 6, 7}; sc.writes = new int[] {2}; ops.add(sc);
-        // Branch targets must exist: clamp to the exit sequence start (the addiu) at most.
-        int exitStart = ops.size() - 2;
-        for (Op o : ops) if (o.targetIndex > exitStart) o.targetIndex = exitStart;
+        if (!calls.isEmpty()) {
+            int fn = ops.size();
+            int fbody = 1 + rnd.nextInt(3);
+            for (int i = 0; i < fbody; i++) ops.add(random(rnd, ops.size(), true, false));
+            Op jr = new Op(); jr.text = "jr $31"; jr.jump = true; jr.jumpRegister = true; jr.reads = new int[] {31}; ops.add(jr);
+            Op slot = new Op(); slot.text = "nop"; ops.add(slot);
+            for (Op c : calls) c.targetIndex = fn;
+        }
         return ops;
     }
 

@@ -365,7 +365,7 @@ public final class ResearchPipelinePane extends JPanel {
 
     private String formatSummary(DynamicTraceRecorder.TraceResult trace, PipelineSchedule schedule) {
         if (trace == null || schedule == null) return IDLE_SUMMARY;
-        StringBuilder sb = new StringBuilder();
+        StringBuilder sb = new StringBuilder(PipelineStory.incompleteBanner(trace));
         sb.append(trace.entries.size()).append(" instructions")
                 .append("  \u00b7  ").append(schedule.totalCycles()).append(" cycles")
                 .append("  \u00b7  CPI ").append(String.format("%.3f", schedule.statistics().cpi));

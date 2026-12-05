@@ -224,6 +224,21 @@ public final class DynamicTraceRecorder implements Observer {
         }
     }
 
+    /**
+     * Puts MARS back in the state it was in just after a successful assembly. Recording leaves the
+     * global memory and registers cleared, so without this a later Run/Step of the same program
+     * would execute nothing and still report success. Mirrors what MARS's own Reset action does:
+     * re-assemble (which rebuilds text and data segments) and reset the register files.
+     */
+    public static void restoreAssembledState(mars.MIPSprogram program, java.util.ArrayList programsToAssemble,
+                                             boolean extendedAssemblerEnabled, boolean warningsAreErrors)
+            throws ProcessingException {
+        program.assemble(programsToAssemble, extendedAssemblerEnabled, warningsAreErrors);
+        RegisterFile.resetRegisters();
+        Coprocessor1.resetRegisters();
+        Coprocessor0.resetRegisters();
+    }
+
     private void resetSimulatorState() {
         Memory.getInstance().clear();
         RegisterFile.resetRegisters();
@@ -238,6 +253,29 @@ public final class DynamicTraceRecorder implements Observer {
         public final boolean completed;
         /** True when MARS delayed branching was on: the instruction after every branch/jump is a delay slot. */
         public final boolean delayedBranching;
+
+        /**
+         * Why this trace does not describe a complete run, or {@code null} if the program ran to
+         * its end. A student-facing sentence: a crash reports MARS's own error text, a truncated
+         * trace says how many instructions were recorded.
+         */
+        public String incompleteReason() {
+            if (exception != null) {
+                String report = null;
+                try { report = exception.errors() == null ? null : exception.errors().generateErrorReport(); }
+                catch (RuntimeException ignored) { }
+                if (report == null || report.trim().isEmpty()) report = exception.getMessage();
+                if (report == null || report.trim().isEmpty()) report = exception.toString();
+                return "The program stopped with an error: " + report.trim();
+            }
+            if (truncated)
+                return "Stopped after " + entries.size() + " instructions (instruction cap reached). The program"
+                        + " did not finish, so these results describe only its first " + entries.size() + " instructions.";
+            if (!completed)
+                return "The program stopped before finishing (for example, it was waiting for input). These results"
+                        + " describe only the " + entries.size() + " instructions that ran.";
+            return null;
+        }
 
         private TraceResult(List<TraceEntry> entries, boolean truncated,
                             ProcessingException exception, boolean completed, boolean delayedBranching) {

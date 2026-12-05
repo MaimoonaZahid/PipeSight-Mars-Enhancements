@@ -53,14 +53,14 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       }
        
    // These are both used by RunResetAction to re-assemble under identical conditions.
-       static ArrayList getMIPSprogramsToAssemble() {
+       public static ArrayList getMIPSprogramsToAssemble() {
          return MIPSprogramsToAssemble;
       }
-       static boolean getExtendedAssemblerEnabled() {
+       public static boolean getExtendedAssemblerEnabled() {
          return extendedAssemblerEnabled;
       }
    	
-       static boolean getWarningsAreErrors() {
+       public static boolean getWarningsAreErrors() {
          return warningsAreErrors;
       }
    		
