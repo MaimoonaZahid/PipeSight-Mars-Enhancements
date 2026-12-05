@@ -160,7 +160,10 @@ A teaching model, by design:
 
 ## Authors
 
-**Maimoona Zahid** and **Tehreem Saeed**.
+**Maimoona Zahid** 
+COMSATS University Islamabad 
+**Tehreem Saeed**
+COMSATS University Islamabad 
 
 ## License
 
