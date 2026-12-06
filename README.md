@@ -147,11 +147,11 @@ run_tests.sh                  build and test
 
 ## Limitations
 
-Wrong-path instructions are shown but never executed.
-Caches and the TLB block the pipeline in order, so there are no hit-under-miss caches, page faults or DRAM timing.
-Exceptions are synchronous and precise only.
-Unknown syscall services use the conservative register model.
-Input comes from MARS's own prompts unless you use the Input… button.
+* Wrong-path instructions are shown but never executed.
+* Caches and the TLB block the pipeline in order, so there are no hit-under-miss caches, page faults or DRAM timing.
+* Exceptions are synchronous and precise only.
+* Unknown syscall services use the conservative register model.
+* Input comes from MARS's own prompts unless you use the Input… button.
 
 ## Authors
 
