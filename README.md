@@ -147,16 +147,11 @@ run_tests.sh                  build and test
 
 ## Limitations
 
-A teaching model, by design:
-
-* no caches, structural hazards, exceptions or multi-cycle multiply/divide;
-* one dynamic path per run; wrong-path fetches are not simulated (flushes are drawn as labelled bubbles, but
-  cycle counts and attribution are exact);
-* branch outcomes are inferred from the next fetched PC, so a branch whose target is the next instruction is
-  treated as taken;
-* `syscall` is modelled as writing `$v0` only; floating point tracks register pairs and one collapsed
-  condition flag, not FP unit latencies;
-* programs that read input rely on MARS's own input handling; wait for "Trace ready" before analyzing again.
+Wrong-path instructions are shown but never executed.
+Caches and the TLB block the pipeline in order, so there are no hit-under-miss caches, page faults or DRAM timing.
+Exceptions are synchronous and precise only.
+Unknown syscall services use the conservative register model.
+Input comes from MARS's own prompts unless you use the Input… button.
 
 ## Authors
 
