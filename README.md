@@ -8,7 +8,7 @@
 
 ![PipeSight Pipeline Analyzer](assets/analyzer.jpeg)
 
-![PipeSight demo](assets/analyzer-demo.gif)
+![PipeSight demo](assets/PipeSight-demo.gif)
 
 ## Features
 
