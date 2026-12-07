@@ -78,7 +78,7 @@ public final class PipelineAttribution {
             for (PipelineStage stage : PipelineStage.values()) {
                 if (stage == PipelineStage.BUBBLE) continue;
                 PipelineSchedule.Cell cell = schedule.cell(cycle, stage);
-                if (cell.cause == null || !cell.isBubble()) continue;
+                if (cell.cause == null) continue;     // labelled bubbles and instructions held by a freeze
                 int consumer = cell.consumerIndex >= 0 ? cell.consumerIndex : cell.producerIndex;
                 if (consumer < 0 || consumer >= trace.entries.size()) continue;
                 int producer = cell.producerIndex;

@@ -58,6 +58,12 @@ public final class Theme {
             case RAW_NO_FORWARD: return dark ? new Color(235, 96, 104) : new Color(220, 38, 38);
             case BRANCH_OPERAND: return dark ? new Color(167, 124, 232) : new Color(124, 58, 237);
             case CONTROL_FLUSH: return dark ? new Color(74, 163, 226) : new Color(2, 132, 199);
+            case MULTI_CYCLE: return dark ? new Color(45, 212, 191) : new Color(13, 148, 136);
+            case ICACHE_MISS: return dark ? new Color(244, 114, 182) : new Color(219, 39, 119);
+            case DCACHE_MISS: return dark ? new Color(134, 214, 100) : new Color(77, 150, 30);
+            case EXCEPTION: return dark ? new Color(250, 130, 90) : new Color(194, 65, 12);
+            case STRUCTURAL: return dark ? new Color(190, 190, 90) : new Color(133, 120, 10);
+            case TLB_MISS: return dark ? new Color(170, 150, 250) : new Color(109, 40, 217);
             default: return dark ? new Color(148, 158, 172) : new Color(100, 116, 139);
         }
     }
@@ -78,6 +84,12 @@ public final class Theme {
             case RAW_NO_FORWARD: return "RAW";
             case BRANCH_OPERAND: return "Branch Op";
             case CONTROL_FLUSH: return "Flush";
+            case MULTI_CYCLE: return "Multi-cycle";
+            case ICACHE_MISS: return "I-miss";
+            case DCACHE_MISS: return "D-miss";
+            case EXCEPTION: return "Exception";
+            case STRUCTURAL: return "Structural";
+            case TLB_MISS: return "TLB";
             default: return cause.name();
         }
     }

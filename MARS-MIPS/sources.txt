@@ -118,12 +118,16 @@ mars/simulator/pipeline/PipelineStageStripPanel.java
 mars/simulator/pipeline/PipelineStory.java
 mars/simulator/pipeline/PipelineVisualPanel.java
 mars/simulator/pipeline/RegSet.java
+mars/simulator/pipeline/SyscallRegisters.java
 mars/simulator/pipeline/ResearchPipelineDialog.java
 mars/simulator/pipeline/ResearchPipelinePane.java
 mars/simulator/pipeline/StudyLogger.java
 mars/simulator/pipeline/Theme.java
 mars/simulator/pipeline/model/HazardExplainer.java
 mars/simulator/pipeline/model/HazardExplanation.java
+mars/simulator/pipeline/model/CacheConfig.java
+mars/simulator/pipeline/model/CacheModel.java
+mars/simulator/pipeline/model/ExecuteLatencies.java
 mars/simulator/pipeline/model/PipelineAttribution.java
 mars/simulator/pipeline/model/PipelineConfig.java
 mars/simulator/pipeline/model/PipelineDesignSpace.java

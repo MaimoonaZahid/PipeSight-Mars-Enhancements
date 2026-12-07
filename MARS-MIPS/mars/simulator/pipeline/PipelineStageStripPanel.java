@@ -176,6 +176,12 @@ public final class PipelineStageStripPanel extends JPanel {
             case RAW_NO_FORWARD: return "RAW STALL";
             case CONTROL_FLUSH: return "FLUSH";
             case BRANCH_OPERAND: return "BR STALL";
+            case MULTI_CYCLE: return "MULTI-CYCLE";
+            case ICACHE_MISS: return "I-MISS";
+            case DCACHE_MISS: return "D-MISS";
+            case EXCEPTION: return "EXCEPTION";
+            case STRUCTURAL: return "STRUCTURAL";
+            case TLB_MISS: return "TLB";
             default: return "STALL";
         }
     }

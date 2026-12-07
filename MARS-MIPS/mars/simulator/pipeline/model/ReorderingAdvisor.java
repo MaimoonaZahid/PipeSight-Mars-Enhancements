@@ -104,10 +104,10 @@ public final class ReorderingAdvisor {
         if (block == null) throw new IllegalArgumentException("block is required");
         List<DependencyEdge> edges = new ArrayList<DependencyEdge>();
         for (int i = 0; i < block.size(); i++) {
-            InstructionInfo a = InstructionInfo.analyze(block.get(i).statement);
+            InstructionInfo a = InstructionInfo.analyze(block.get(i));
             if (isBarrier(block.get(i), a)) edges.add(new DependencyEdge(i, i, EdgeKind.BARRIER, -1));
             for (int j = i + 1; j < block.size(); j++) {
-                InstructionInfo b = InstructionInfo.analyze(block.get(j).statement);
+                InstructionInfo b = InstructionInfo.analyze(block.get(j));
                 int reg = firstIntersection(a.writes, b.reads);
                 if (reg >= 0) edges.add(new DependencyEdge(i, j, EdgeKind.RAW, reg));
                 reg = firstIntersection(a.reads, b.writes);
@@ -127,7 +127,7 @@ public final class ReorderingAdvisor {
         List<int[]> result = new ArrayList<int[]>();
         int start = 0;
         for (int i = 0; i < trace.size(); i++) {
-            InstructionInfo info = InstructionInfo.analyze(trace.get(i).statement);
+            InstructionInfo info = InstructionInfo.analyze(trace.get(i));
             boolean split = info.isBranch || info.isJump
                     || "syscall".equalsIgnoreCase(trace.get(i).statement.getInstruction().getName());
             if (branchTargetIndices != null && branchTargetIndices.contains(Integer.valueOf(i))) {

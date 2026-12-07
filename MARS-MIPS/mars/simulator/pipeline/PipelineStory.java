@@ -62,7 +62,11 @@ public final class PipelineStory {
             if (cell.cause != null) {
                 String producer = instruction(trace, cell.producerIndex);
                 String consumer = instruction(trace, cell.consumerIndex);
-                return reason(cell.cause, producer, consumer);
+                String text = reason(cell.cause, producer, consumer);
+                if (cell.ghostPc != null && trace.statementAt(cell.ghostPc.intValue()) != null)
+                    text += " (squashed wrong-path fetch: "
+                            + trace.statementAt(cell.ghostPc.intValue()).getPrintableBasicAssemblyStatement().trim() + ")";
+                return text;
             }
         }
         return "";
@@ -74,6 +78,12 @@ public final class PipelineStory {
             case RAW_NO_FORWARD: return producer + " produces a value before " + consumer + " can read it: RAW stall";
             case BRANCH_OPERAND: return consumer + " waits for " + producer + " before branch resolution: branch-operand stall";
             case CONTROL_FLUSH: return "Taken control transfer after " + producer + ": front-end flush bubble";
+            case MULTI_CYCLE: return producer + " needs several execute cycles: the pipeline is held";
+            case ICACHE_MISS: return consumer + " missed in the instruction cache: fetch is waiting for memory";
+            case DCACHE_MISS: return producer + " missed in the data cache: the pipeline is held for the memory access";
+            case EXCEPTION: return producer + " raised an exception or returns from one: younger instructions are flushed";
+            case TLB_MISS: return consumer + " missed in the TLB: the address translation (page-table walk) holds things up";
+            case STRUCTURAL: return consumer + " must wait: " + producer + " is using a shared hardware resource (memory port or functional unit)";
             default: return "Pipeline resource conflict between " + producer + " and " + consumer + ".";
         }
     }

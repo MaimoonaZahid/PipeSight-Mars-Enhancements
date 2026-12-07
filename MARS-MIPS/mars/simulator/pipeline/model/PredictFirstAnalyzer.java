@@ -185,11 +185,11 @@ public final class PredictFirstAnalyzer {
     private static PipelineConfig configFor(PipelineConfig base, Mutant mutant) {
         switch (mutant) {
             case IGNORES_SAME_CYCLE_RF_WRITE:
-                return new PipelineConfig(base.forwardingMode, false,
-                        base.branchResolutionStage, base.branchPolicy, base.delaySlotEnabled, base.predictorTableSize);
+                return base.derive(base.forwardingMode, false,
+                        base.branchResolutionStage, base.branchPolicy, base.delaySlotEnabled);
             case NO_FORWARDING:
-                return new PipelineConfig(PipelineConfig.ForwardingMode.NONE, base.regFileWritesFirstHalf,
-                        base.branchResolutionStage, base.branchPolicy, base.delaySlotEnabled, base.predictorTableSize);
+                return base.derive(PipelineConfig.ForwardingMode.NONE, base.regFileWritesFirstHalf,
+                        base.branchResolutionStage, base.branchPolicy, base.delaySlotEnabled);
             default: return base; // FORGETS_HI_LO is applied by include(); the rest by counts()
         }
     }
@@ -208,17 +208,17 @@ public final class PredictFirstAnalyzer {
         }
         if (mutant == Mutant.BRANCH_PENALTY_CONSTANT_TWO) {
             for (int i = 0; i < trace.size(); i++) {
-                InstructionInfo info = InstructionInfo.analyze(trace.get(i).statement);
+                InstructionInfo info = InstructionInfo.analyze(trace.get(i));
                 boolean taken = trace.get(i).isTaken() != null && trace.get(i).isTaken().booleanValue();
                 if ((info.isBranch || info.isJump) && taken) result[i] = 2;
             }
         }
         if (mutant == Mutant.STORE_BASE_EQUALS_DATA) {
             for (int i = 1; i < trace.size(); i++) {
-                InstructionInfo consumer = InstructionInfo.analyze(trace.get(i).statement);
+                InstructionInfo consumer = InstructionInfo.analyze(trace.get(i));
                 if (!consumer.isStore) continue;
                 for (int p = i - 1; p >= 0; p--) {
-                    InstructionInfo producer = InstructionInfo.analyze(trace.get(p).statement);
+                    InstructionInfo producer = InstructionInfo.analyze(trace.get(p));
                     if (producer.isLoad && intersects(producer.writes, consumer.reads)) { result[i]++; break; }
                     if (!producer.writes.isEmpty()) break;
                 }

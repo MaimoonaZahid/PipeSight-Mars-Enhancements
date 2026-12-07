@@ -67,6 +67,35 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       // Will use one buffered reader for all keyboard/redirected/piped input.
    	// Added by DPS 28 Feb 2008.  See getInputReader() below.
       private static BufferedReader inputReader = null;
+      // Optional pre-supplied program input (used by the pipeline analyzer so traces are reproducible and
+      // never block on a dialog). While non-null it replaces both the GUI prompts and System.in.
+      private static volatile BufferedReader scriptedInput = null;
+
+    /**
+     * Supplies all console-style syscall input (read int/float/double/string/char) from {@code text}, one
+     * line per read, instead of prompting. Pass null to restore normal input. When the text runs out, reads
+     * see an empty line, so a numeric read fails exactly as it would on empty user input.
+     */
+       public static void setScriptedInput(String text)
+      {
+         scriptedInput = text == null ? null : new BufferedReader(new java.io.StringReader(text));
+      }
+   
+       private static boolean useConsoleInput()
+      {
+         return scriptedInput != null || Globals.getGui() == null;
+      }
+   
+       private static String readConsoleLine() throws IOException
+      {
+         BufferedReader scripted = scriptedInput;
+         if (scripted != null)
+         {
+            String line = scripted.readLine();
+            return line == null ? "" : line;
+         }
+         return getInputReader().readLine();
+      }
    
     /**
      * Implements syscall to read an integer value.  
@@ -78,11 +107,11 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
        public static int readInteger(int serviceNumber)
       {
          String input = "0";
-         if (Globals.getGui() == null)
+         if (useConsoleInput())
          {
             try
             {  
-               input = getInputReader().readLine();
+               input = readConsoleLine();
             } 
                 catch (IOException e)
                {}
@@ -99,7 +128,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
          }
       
         // Client is responsible for catching NumberFormatException
-         return new Integer(input.trim()).intValue();
+         return new Integer(input == null ? "" : input.trim()).intValue();
       }
    	
    	
@@ -113,11 +142,11 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
        public static float readFloat(int serviceNumber)
       {
          String input = "0";
-         if (Globals.getGui() == null)
+         if (useConsoleInput())
          {
             try
             {
-               input = getInputReader().readLine();
+               input = readConsoleLine();
             } 
                 catch (IOException e)
                {}
@@ -147,11 +176,11 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
        public static double readDouble(int serviceNumber)
       {
          String input = "0";
-         if (Globals.getGui() == null)
+         if (useConsoleInput())
          {
             try
             {
-               input = getInputReader().readLine();
+               input = readConsoleLine();
             } 
                 catch (IOException e)
                {}
@@ -197,11 +226,11 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
        public static String readString(int serviceNumber, int maxLength)
       {
          String input = "";
-         if (Globals.getGui() == null)
+         if (useConsoleInput())
          {
             try
             {
-               input = getInputReader().readLine();
+               input = readConsoleLine();
             } 
                 catch (IOException e)
                {}
@@ -240,11 +269,11 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       {
          String input = "0";
          int returnValue = 0;
-         if (Globals.getGui() == null)
+         if (useConsoleInput())
          {
             try
             {
-               input = getInputReader().readLine();
+               input = readConsoleLine();
             } 
                 catch (IOException e)
                {}

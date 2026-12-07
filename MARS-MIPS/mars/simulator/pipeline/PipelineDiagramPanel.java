@@ -442,15 +442,36 @@ public final class PipelineDiagramPanel extends JPanel {
         }
         String stageText(int row, int cycle) {
             PipelineStage stage = schedule.stageAt(row, cycle);
+            if (stage == PipelineStage.BUBBLE && ghostText(bubbleFor(row, cycle)) != null) return "\u00d7";   // squashed wrong-path fetch
             return stage == PipelineStage.BUBBLE ? "\u00b7" : stage.toString();
+        }
+        /** Disassembly of the wrong-path instruction squashed in this flush bubble, or null. */
+        String ghostText(PipelineSchedule.Cell bubble) {
+            if (bubble == null || bubble.ghostPc == null) return null;
+            ProgramStatement statement = trace.statementAt(bubble.ghostPc.intValue());
+            return statement == null ? null : statement.getPrintableBasicAssemblyStatement().trim();
         }
         String tooltip(int row, int displayedCycle) {
             int cycle = firstCycle + displayedCycle;
+            StallCause held = heldCause(row, cycle);
+            if (held != null) return "<html><b>" + Theme.causeShortName(held) + "</b><br>" + instructionText(row)
+                    + " holds the pipeline</html>";
             PipelineSchedule.Cell bubble = bubbleFor(row, cycle);
             if (bubble == null || bubble.cause == null) return instructionText(row) + " \u00b7 Cycle " + (cycle + 1);
             String producer = bubble.producerIndex >= 0 ? instructionText(bubble.producerIndex) : "pipeline control";
             String consumer = bubble.consumerIndex >= 0 ? instructionText(bubble.consumerIndex) : instructionText(row);
-            return "<html><b>" + Theme.causeShortName(bubble.cause) + "</b><br>" + producer + " \u2192 " + consumer + "</html>";
+            String ghost = ghostText(bubble);
+            return "<html><b>" + Theme.causeShortName(bubble.cause) + "</b><br>" + producer + " \u2192 " + consumer
+                    + (ghost == null ? "" : "<br>Squashed wrong-path fetch: <tt>" + ghost.replace("<", "&lt;") + "</tt>") + "</html>";
+        }
+        /** The cause for which instruction {@code row} is being held in its stage this cycle, or null. */
+        StallCause heldCause(int row, int cycle) {
+            for (PipelineStage stage : PipelineStage.values()) {
+                if (stage == PipelineStage.BUBBLE) continue;
+                PipelineSchedule.Cell cell = schedule.cell(cycle, stage);
+                if (cell.instructionIndex == row && cell.cause != null) return cell.cause;
+            }
+            return null;
         }
         private PipelineSchedule.Cell bubbleFor(int row, int cycle) {
             for (PipelineStage stage : PipelineStage.values()) {
@@ -521,9 +542,10 @@ public final class PipelineDiagramPanel extends JPanel {
                 component.setForeground(theme.mutedText);
             } else {
                 component.setFont(theme.small(component.getFont()).deriveFont(Font.BOLD));
-                Color stageBg = theme.stageTint(stage.ordinal());
+                StallCause held = model.heldCause(row, cycle);
+                Color stageBg = held != null ? theme.causeTint(held) : theme.stageTint(stage.ordinal());
                 component.setBackground(activeCycle ? Theme.blend(stageBg, theme.accent, 0.14) : stageBg);
-                component.setForeground(theme.text);
+                component.setForeground(held != null ? theme.cause(held) : theme.text);
             }
             return component;
         }

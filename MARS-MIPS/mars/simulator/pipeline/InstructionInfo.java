@@ -20,25 +20,28 @@ import mars.mips.instructions.Instruction;
  * punctuation tokens are never registers.  CP0 and CP1 are supported using
  * separate id ranges: FPRs are 64..95 and CP0 registers are 96..127.</p>
  *
- * <p>Syscall is intentionally modeled conservatively as reading $v0 and
- * $a0-$a3 and as writing $v0 (the result register of every value-returning
- * service) because the selected service is runtime data and is not available
- * from the instruction itself. Services that return a value in another register
- * ($a0 for the random-number services, $f0 for the floating-point services) are
- * not modeled as writes.</p>
+ * <p>Syscall: from the static instruction alone the selected service is unknown, so
+ * {@link #analyze(ProgramStatement)} models it conservatively as reading $v0 and $a0-$a3 and writing $v0.
+ * When the service number captured at fetch time is available, {@link #analyze(DynamicTraceRecorder.TraceEntry)}
+ * returns the exact registers that service reads and writes (see {@link SyscallRegisters}), including
+ * results in $a0/$a1 and $f0.</p>
  *
  * <p>Floating point: double-precision operations (<code>.d</code> arithmetic, compares,
  * conversions to/from double, <code>ldc1</code>/<code>sdc1</code>) occupy an even/odd
- * register pair, so both halves are recorded. The eight MIPS condition flags are
- * collapsed into one pseudo-register ({@link #FCC}); this can only add dependences
- * between compares and flag consumers, never hide one.</p>
+ * register pair, so both halves are recorded. Each of the eight MIPS condition flags is its own
+ * pseudo-register ({@link #fcc(int)}); flag 0 is {@link #FCC}, used by the forms that name no flag.</p>
  */
 public final class InstructionInfo {
     public static final int ZERO = 0;
     public static final int HI = 32;
     public static final int LO = 33;
-    /** Pseudo-register for the coprocessor-1 condition flag(s) written by c.cond.fmt and read by bc1t/bc1f/movf/movt. */
+    /** Pseudo-register for coprocessor-1 condition flag 0 (the flag used when an instruction names none). */
     public static final int FCC = 34;
+    /** Number of coprocessor-1 condition flags; flag n is pseudo-register {@code FCC + n} (ids 34..41). */
+    public static final int FCC_FLAGS = 8;
+
+    /** Pseudo-register id of condition flag {@code flag} (0..7). */
+    public static int fcc(int flag) { return FCC + Math.max(0, Math.min(FCC_FLAGS - 1, flag)); }
     public static final int FPR_BASE = 64;
     public static final int CP0_BASE = 96;
 
@@ -50,13 +53,18 @@ public final class InstructionInfo {
     public final boolean isJump;
     public final boolean isJumpAndLink;
     public final boolean isNop;
+    public final boolean isSyscall;
+    /** Lower-case mnemonic of the instruction ("" if unknown); used to look up execute latency. */
+    public final String mnemonic;
     public final boolean readsMemory;
     public final boolean writesMemory;
     public final int storeDataRegister;
     public final int addressBaseRegister;
 
     private InstructionInfo(RegSet reads, RegSet writes, Classification classification,
-                            int storeDataRegister, int addressBaseRegister) {
+                            int storeDataRegister, int addressBaseRegister, String mnemonic) {
+        this.mnemonic = mnemonic == null ? "" : mnemonic;
+        this.isSyscall = classification.kind == Kind.SYSCALL;
         this.reads = reads;
         this.writes = writes;
         this.isLoad = classification.load;
@@ -115,7 +123,8 @@ public final class InstructionInfo {
                 break;
             case BRANCH:
                 reads = addRegisterOperands(reads, statement, instruction);
-                if (FLAG_READERS.contains(instruction.getName().toLowerCase())) reads = addGpr(reads, FCC);
+                if (FLAG_READERS.contains(instruction.getName().toLowerCase()))
+                    reads = addGpr(reads, fcc(flagOperand(statement, instruction, 2, 0)));   // bc1t/bc1f [flag,] label
                 break;
             case BRANCH_LINK:
                 reads = addRegisterOperands(reads, statement, instruction);
@@ -164,7 +173,7 @@ public final class InstructionInfo {
                 break;
             case FP_COMPARE:
                 reads = addRegisterOperands(reads, statement, instruction);
-                writes = addGpr(writes, FCC);
+                writes = addGpr(writes, fcc(flagOperand(statement, instruction, 3, 0)));  // c.cond.fmt [flag,] fs, ft
                 break;
             case ALU_DEST_SOURCE:
                 writes = addOperand(writes, statement, instruction, 0, true);
@@ -201,11 +210,29 @@ public final class InstructionInfo {
         }
         String name = instruction.getName().toLowerCase();
         if (classification.kind != Kind.BRANCH && FLAG_READERS.contains(name)) {
-            reads = addGpr(reads, FCC);                       // movf/movt (and .s/.d forms)
+            reads = addGpr(reads, fcc(flagOperand(statement, instruction, 3, 2)));   // movf/movt (.s/.d) rd, rs [, flag]
         }
         reads = widen(reads, DOUBLE_SOURCES.contains(name));
         writes = widen(writes, DOUBLE_DESTINATIONS.contains(name));
-        return new InstructionInfo(reads, writes, classification, data, base);
+        return new InstructionInfo(reads, writes, classification, data, base, name);
+    }
+
+    /**
+     * Like {@link #analyze(ProgramStatement)} but uses what the recorder captured while the instruction
+     * executed. Today that refines {@code syscall}: with the service number known, only the registers that
+     * service actually reads and writes are reported.
+     */
+    public static InstructionInfo analyze(DynamicTraceRecorder.TraceEntry entry) {
+        InstructionInfo base = analyze(entry.statement);
+        Integer service = entry.syscallService();
+        if (!base.isSyscall || service == null) return base;
+        int[][] registers = SyscallRegisters.lookup(service.intValue());
+        if (registers == null) return base;
+        RegSet reads = addGpr(new RegSet(), 2);               // every service reads $v0
+        for (int register : registers[0]) reads = addGpr(reads, register);
+        RegSet writes = new RegSet();
+        for (int register : registers[1]) writes = addGpr(writes, register);
+        return new InstructionInfo(reads, writes, classificationFor("syscall"), -1, -1, base.mnemonic);
     }
 
     /** A double occupies FPR n and n+1; add the odd partner of every even FPR in the set. */
@@ -231,13 +258,14 @@ public final class InstructionInfo {
     }
 
     private static InstructionInfo empty() {
-        return new InstructionInfo(new RegSet(), new RegSet(), Classification.NONE, -1, -1);
+        return new InstructionInfo(new RegSet(), new RegSet(), Classification.NONE, -1, -1, "");
     }
 
     private static InstructionInfo conservative(ProgramStatement statement) {
         Instruction instruction = statement.getInstruction();
         RegSet reads = addRegisterOperands(new RegSet(), statement, instruction);
-        return new InstructionInfo(reads, new RegSet(), Classification.NONE, -1, -1);
+        return new InstructionInfo(reads, new RegSet(), Classification.NONE, -1, -1,
+                instruction.getName().toLowerCase());
     }
 
     private static RegSet addGpr(RegSet set, int register) {
@@ -282,6 +310,23 @@ public final class InstructionInfo {
             operand++;
         }
         return set;
+    }
+
+    /**
+     * The condition flag an FP instruction names, or 0 when it uses the short form. {@code operandsWithFlag}
+     * is the operand count of the long form (punctuation excluded) and {@code flagIndex} where the flag sits.
+     */
+    private static int flagOperand(ProgramStatement statement, Instruction instruction,
+                                   int operandsWithFlag, int flagIndex) {
+        int count = 0;
+        TokenList tokens = instruction.getTokenList();
+        for (int i = 1; i < tokens.size(); i++) {
+            TokenTypes type = tokens.get(i).getType();
+            if (type != TokenTypes.LEFT_PAREN && type != TokenTypes.RIGHT_PAREN) count++;
+        }
+        int[] values = statement.getOperands();
+        if (count != operandsWithFlag || values == null || flagIndex >= values.length) return 0;
+        return values[flagIndex];
     }
 
     private static int registerOperandCount(Instruction instruction) {

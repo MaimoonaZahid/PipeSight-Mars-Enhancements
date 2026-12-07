@@ -57,6 +57,8 @@ import javax.swing.table.TableColumn;
 import mars.simulator.pipeline.model.HazardExplainer;
 import mars.simulator.pipeline.model.HazardExplanation;
 import mars.simulator.pipeline.model.PipelineAttribution;
+import mars.simulator.pipeline.model.CacheConfig;
+import mars.simulator.pipeline.model.ExecuteLatencies;
 import mars.simulator.pipeline.model.PipelineConfig;
 import mars.simulator.pipeline.model.PipelineDesignSpace;
 import mars.simulator.pipeline.model.PipelineSchedule;
@@ -79,6 +81,21 @@ public final class ResearchPipelinePane extends JPanel {
     private final JCheckBox delaySlot = new JCheckBox("Delay slot", false);
     private final JCheckBox darkTheme = new JCheckBox("Dark theme", false);
     private final JSpinner predictorSize = new JSpinner(new javax.swing.SpinnerNumberModel(64, 1, 4096, 1));
+    // Optional timing realism. Index 0 of each is "off", which reproduces the classic ideal pipeline exactly.
+    private static final String[] EXECUTE_CHOICES = {"1 cycle (ideal)", "Multi-cycle (holds pipeline)", "Overlapped units"};
+    private static final String[] CACHE_CHOICES = {"Off (perfect)", "64 B direct", "256 B 2-way", "1 KB 4-way", "256 B 2-way + write buffer",
+        "256 B 2-way write-back", "256 B 2-way + prefetch", "64 B direct + wrong-path"};
+    private final JCheckBox unifiedMemory = new JCheckBox("Shared memory port");
+    private final JCheckBox slowSyscalls = new JCheckBox("Slow syscalls (20 cycles)");
+    private final JCheckBox syscallTrap = new JCheckBox("Syscall is a trap (flush)");
+    private final JCheckBox earlyOut = new JCheckBox("Early-out mul/div");
+    private static final String[] TLB_CHOICES = {"Off", "4 entries, 4 KB pages (+20)"};
+    private final JComboBox<String> tlbBox = new JComboBox<String>(TLB_CHOICES);
+    private static final String[] L2_CHOICES = {"Off (memory)", "2 KB 4-way (+30)"};
+    private final JComboBox<String> secondLevelCache = new JComboBox<String>(L2_CHOICES);
+    private final JComboBox<String> executeUnits = new JComboBox<String>(EXECUTE_CHOICES);
+    private final JComboBox<String> instructionCache = new JComboBox<String>(CACHE_CHOICES);
+    private final JComboBox<String> dataCache = new JComboBox<String>(CACHE_CHOICES);
     private final PipelineDiagramPanel diagram = new PipelineDiagramPanel();
 
     private final JLabel cyclesValue = new JLabel("\u2014");
@@ -188,6 +205,11 @@ public final class ResearchPipelinePane extends JPanel {
         setControlHeight(branchStage, 28);
         setControlHeight(branchPolicy, 28);
         setControlHeight(predictorSize, 26);
+        setControlHeight(executeUnits, 28);
+        setControlHeight(instructionCache, 28);
+        setControlHeight(dataCache, 28);
+        setControlHeight(secondLevelCache, 28);
+        setControlHeight(tlbBox, 28);
 
         setBorder(BorderFactory.createEmptyBorder(8, 12, 10, 12));
 
@@ -215,6 +237,15 @@ public final class ResearchPipelinePane extends JPanel {
         delaySlot.addActionListener(changed);
         firstHalf.addActionListener(changed);
         predictorSize.addChangeListener(new ChangeListener() { public void stateChanged(ChangeEvent event) { notifyConfigChanged(); } });
+        executeUnits.addActionListener(changed);
+        unifiedMemory.addActionListener(changed);
+        slowSyscalls.addActionListener(changed);
+        syscallTrap.addActionListener(changed);
+        earlyOut.addActionListener(changed);
+        tlbBox.addActionListener(changed);
+        secondLevelCache.addActionListener(changed);
+        instructionCache.addActionListener(changed);
+        dataCache.addActionListener(changed);
 
         forwarding.setToolTipText("Choose which results can be forwarded to dependent instructions.");
         firstHalf.setToolTipText("When enabled, a register written in WB can be read in ID during the same cycle.");
@@ -222,6 +253,18 @@ public final class ResearchPipelinePane extends JPanel {
         branchPolicy.setToolTipText("Choose how control hazards are handled.");
         predictorSize.setToolTipText("Number of entries in the branch-predictor table.");
         delaySlot.setToolTipText("Model the architectural MIPS branch delay slot.");
+        executeUnits.setToolTipText("mul 4, div 10, FP add 2, FP mul 4, FP div/sqrt 12 cycles. Multi-cycle holds the whole pipeline; "
+                + "Overlapped runs them in separate units (only dependent or conflicting instructions wait).");
+        syscallTrap.setToolTipText("Each syscall flushes younger instructions like a trap into the operating system (charged as an exception).");
+        earlyOut.setToolTipText("Integer multiply/divide finish sooner for small operands (the configured latency is the worst case).");
+        tlbBox.setToolTipText("Unified TLB translating every fetch and data access; a miss costs a 20-cycle page-table walk.");
+        slowSyscalls.setToolTipText("Each syscall (I/O, system service) holds the pipeline for 20 cycles.");
+        secondLevelCache.setToolTipText("Unified L2 behind both L1 caches: an L1 miss that hits in L2 costs the L1 penalty; one that also "
+                + "misses in L2 adds 30 cycles for memory.");
+        unifiedMemory.setToolTipText("One memory port shared by instruction fetch and loads/stores: IF stalls while a load/store is in MEM "
+                + "(applies to whichever side has no cache).");
+        instructionCache.setToolTipText("Instruction cache (16-byte lines, LRU, 10-cycle miss). A miss delays fetch.");
+        dataCache.setToolTipText("Data cache (16-byte lines, LRU, write-allocate, 10-cycle miss). A miss holds the pipeline in MEM.");
         darkTheme.setToolTipText("Switch between light and dark themes.");
 
         applyTheme(false);
@@ -237,7 +280,34 @@ public final class ResearchPipelinePane extends JPanel {
         return new PipelineConfig((PipelineConfig.ForwardingMode) forwarding.getSelectedItem(), firstHalf.isSelected(),
                 (PipelineConfig.BranchResolutionStage) branchStage.getSelectedItem(),
                 (PipelineConfig.BranchPolicy) branchPolicy.getSelectedItem(), delaySlot.isSelected(),
-                ((Integer) predictorSize.getValue()).intValue());
+                ((Integer) predictorSize.getValue()).intValue(),
+                executeLatencies(), cachePreset(instructionCache.getSelectedIndex()), cachePreset(dataCache.getSelectedIndex()),
+                unifiedMemory.isSelected(),
+                secondLevelCache.getSelectedIndex() == 1 ? new CacheConfig(2048, 16, 4, 30) : null,
+                tlbBox.getSelectedIndex() == 1 ? new CacheConfig(4 * 4096, 4096, 4, 20) : null);
+    }
+
+    private ExecuteLatencies executeLatencies() {
+        ExecuteLatencies latencies = executeUnits.getSelectedIndex() == 1 ? ExecuteLatencies.textbook()
+                : executeUnits.getSelectedIndex() == 2 ? ExecuteLatencies.textbookOverlapped() : ExecuteLatencies.unit();
+        if (slowSyscalls.isSelected()) latencies = latencies.withSyscall(20);
+        if (syscallTrap.isSelected()) latencies = latencies.withSyscallTrap(true);
+        if (earlyOut.isSelected()) latencies = latencies.withEarlyOut(true);
+        return latencies;
+    }
+
+    /** Presets for the cache selectors: 0 = off (perfect memory). All use 16-byte lines and a 10-cycle miss. */
+    private static CacheConfig cachePreset(int index) {
+        switch (index) {
+            case 1: return new CacheConfig(64, 16, 1, 10);
+            case 2: return new CacheConfig(256, 16, 2, 10);
+            case 3: return new CacheConfig(1024, 16, 4, 10);
+            case 4: return new CacheConfig(256, 16, 2, 10, true);
+            case 5: return new CacheConfig(256, 16, 2, 10).withWriteBack(10);          // dirty evictions cost 10 more (data side)
+            case 6: return new CacheConfig(256, 16, 2, 10).withPrefetch(true);         // next-line prefetch on a miss
+            case 7: return new CacheConfig(64, 16, 1, 10).withWrongPathFetches(true);  // wrong-path fetches touch it (I-cache)
+            default: return null;
+        }
     }
 
     public List<HazardExplanation> getExplanations() { return Collections.unmodifiableList(explanations); }
@@ -369,6 +439,14 @@ public final class ResearchPipelinePane extends JPanel {
         sb.append(trace.entries.size()).append(" instructions")
                 .append("  \u00b7  ").append(schedule.totalCycles()).append(" cycles")
                 .append("  \u00b7  CPI ").append(String.format("%.3f", schedule.statistics().cpi));
+        PipelineSchedule.CacheStats icacheStats = schedule.instructionCacheStats();
+        PipelineSchedule.CacheStats dcacheStats = schedule.dataCacheStats();
+        if (icacheStats != null) sb.append("  \u00b7  I$ ").append(icacheStats.misses).append('/').append(icacheStats.accesses()).append(" miss");
+        if (dcacheStats != null) sb.append("  \u00b7  D$ ").append(dcacheStats.misses).append('/').append(dcacheStats.accesses()).append(" miss");
+        PipelineSchedule.CacheStats l2Stats = schedule.secondLevelCacheStats();
+        PipelineSchedule.CacheStats tlbStats = schedule.tlbStats();
+        if (tlbStats != null) sb.append("  \u00b7  TLB ").append(tlbStats.misses).append('/').append(tlbStats.accesses()).append(" miss");
+        if (l2Stats != null) sb.append("  \u00b7  L2 ").append(l2Stats.misses).append('/').append(l2Stats.accesses()).append(" miss");
         int totalLost = 0;
         for (StallCause cause : StallCause.values()) {
             int count = schedule.statistics().cyclesLostByCause.get(cause).intValue();
@@ -634,7 +712,7 @@ public final class ResearchPipelinePane extends JPanel {
     private void notifyConfigChanged() { if (listener != null) listener.configChanged(getConfig()); }
 
     private JPanel configPanel() {
-        configCard.setPreferredSize(new Dimension(226, 360));
+        configCard.setPreferredSize(new Dimension(226, 840));
 
         JLabel title = new JLabel("Configuration");
         title.setFont(title.getFont().deriveFont(Font.BOLD, 13f));
@@ -685,6 +763,54 @@ public final class ResearchPipelinePane extends JPanel {
         gbc.gridy = row++;
         gbc.insets = new Insets(0, 0, 8, 0);
         form.add(delaySlot, gbc);
+
+        gbc.gridy = row++;
+        gbc.insets = new Insets(2, 0, 3, 0);
+        form.add(fieldLabel("Execute latency"), gbc);
+        gbc.gridy = row++;
+        gbc.insets = new Insets(0, 0, 8, 0);
+        form.add(executeUnits, gbc);
+
+        gbc.gridy = row++;
+        gbc.insets = new Insets(2, 0, 3, 0);
+        form.add(fieldLabel("Instruction cache"), gbc);
+        gbc.gridy = row++;
+        gbc.insets = new Insets(0, 0, 8, 0);
+        form.add(instructionCache, gbc);
+
+        gbc.gridy = row++;
+        gbc.insets = new Insets(2, 0, 3, 0);
+        form.add(fieldLabel("Data cache"), gbc);
+        gbc.gridy = row++;
+        gbc.insets = new Insets(0, 0, 8, 0);
+        form.add(dataCache, gbc);
+
+        gbc.gridy = row++;
+        gbc.insets = new Insets(2, 0, 3, 0);
+        form.add(fieldLabel("L2 cache"), gbc);
+        gbc.gridy = row++;
+        gbc.insets = new Insets(0, 0, 8, 0);
+        form.add(secondLevelCache, gbc);
+
+        gbc.gridy = row++;
+        gbc.insets = new Insets(2, 0, 3, 0);
+        form.add(fieldLabel("TLB"), gbc);
+        gbc.gridy = row++;
+        gbc.insets = new Insets(0, 0, 8, 0);
+        form.add(tlbBox, gbc);
+
+        gbc.gridy = row++;
+        gbc.insets = new Insets(0, 0, 4, 0);
+        form.add(earlyOut, gbc);
+        gbc.gridy = row++;
+        gbc.insets = new Insets(0, 0, 4, 0);
+        form.add(syscallTrap, gbc);
+        gbc.gridy = row++;
+        gbc.insets = new Insets(0, 0, 4, 0);
+        form.add(unifiedMemory, gbc);
+        gbc.gridy = row++;
+        gbc.insets = new Insets(0, 0, 8, 0);
+        form.add(slowSyscalls, gbc);
 
         gbc.gridy = row;
         gbc.weighty = 1.0;
@@ -911,7 +1037,7 @@ public final class ResearchPipelinePane extends JPanel {
     }
 
     private final class AttributionTableModel extends AbstractTableModel {
-        private final String[] columns = {"Line", "Lost", "Load-Use", "RAW", "Branch Op", "Flush", "Producers", "Resolution"};
+        private final String[] columns = {"Line", "Lost", "Load-Use", "RAW", "Branch Op", "Flush", "Multi-cycle", "I-miss", "D-miss", "Exception", "Structural", "TLB", "Producers", "Resolution"};
         public int getRowCount() { return attribution == null ? 0 : attribution.lines.size(); }
         public int getColumnCount() { return columns.length; }
         public String getColumnName(int column) { return columns[column]; }
@@ -919,8 +1045,8 @@ public final class ResearchPipelinePane extends JPanel {
             PipelineAttribution.LineAttribution line = attribution.lines.get(row);
             if (column == 0) return line.sourceLine;
             if (column == 1) return line.cyclesLost;
-            if (column >= 2 && column <= 5) return line.cyclesByCause.get(StallCause.values()[column - 2]);
-            if (column == 6) return line.producerLines.toString();
+            if (column >= 2 && column <= 11) return line.cyclesByCause.get(StallCause.values()[column - 2]);
+            if (column == 12) return line.producerLines.toString();
             boolean removable = false;
             for (PipelineAttribution.StallEvent event : attribution.events) if (event.consumerLine == line.sourceLine && event.hardwareRemovable) removable = true;
             return removable ? "hardware-removable" : "code-change";

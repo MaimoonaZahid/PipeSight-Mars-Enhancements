@@ -33,8 +33,8 @@ public final class PipelineDesignSpace {
             for (PipelineConfig.BranchResolutionStage stage : PipelineConfig.BranchResolutionStage.values())
                 for (PipelineConfig.BranchPolicy policy : PipelineConfig.BranchPolicy.values())
                     for (boolean delay : delayOptions(trace))
-                        configs.add(new PipelineConfig(forwarding, base.regFileWritesFirstHalf, stage, policy,
-                                delay, base.predictorTableSize));
+                        configs.add(base.derive(forwarding, stage, policy,
+                                delay));
         List<PipelineSchedule> schedules = new ArrayList<PipelineSchedule>();
         int bestCycles = Integer.MAX_VALUE;
         for (PipelineConfig config : configs) {
@@ -62,8 +62,8 @@ public final class PipelineDesignSpace {
             for (PipelineConfig.BranchResolutionStage stage : PipelineConfig.BranchResolutionStage.values())
                 for (PipelineConfig.BranchPolicy policy : PipelineConfig.BranchPolicy.values())
                     for (boolean delay : delayOptions(trace))
-                        result.add(new PipelineConfig(forwarding, base.regFileWritesFirstHalf, stage, policy,
-                                delay, base.predictorTableSize));
+                        result.add(base.derive(forwarding, stage, policy,
+                                delay));
         return result;
     }
 

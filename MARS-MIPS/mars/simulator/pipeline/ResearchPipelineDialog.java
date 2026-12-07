@@ -56,6 +56,9 @@ public final class ResearchPipelineDialog extends JDialog {
     private final JButton analyze = new JButton("Analyze");
     private final JButton samples = new JButton("Samples \u25be");
     private final JButton reset = new JButton("Reset");
+    private final JButton inputButton = new JButton("Input\u2026");
+    /** Console input fed to read syscalls while recording, one line per read; null = MARS's normal prompts. */
+    private String programInput;
     private final JButton export = new JButton("Export JSONL");
     private final JButton close = new JButton("Close");
     private final JLabel exerciseLabel = new JLabel("Exercise:");
@@ -84,8 +87,8 @@ public final class ResearchPipelineDialog extends JDialog {
     private void init(Frame owner) {
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
         addWindowListener(new WindowAdapter() {
-            @Override public void windowClosing(WindowEvent event) { invalidateAnalysis(); pane.stopAnimations(); }
-            @Override public void windowClosed(WindowEvent event) { invalidateAnalysis(); pane.stopAnimations(); }
+            @Override public void windowClosing(WindowEvent event) { invalidateAnalysis(); setBusy(false, "Ready"); pane.stopAnimations(); }
+            @Override public void windowClosed(WindowEvent event) { invalidateAnalysis(); setBusy(false, "Ready"); pane.stopAnimations(); }
         });
 
         analyze.setToolTipText("Assemble and trace the current MIPS program");
@@ -93,6 +96,9 @@ public final class ResearchPipelineDialog extends JDialog {
         reset.setToolTipText("Clear current trace and analysis");
         reset.addActionListener((ActionEvent event) -> { invalidateAnalysis(); trace = null; awaitingPrediction = false; pane.reset(); setBusy(false, "Ready"); });
         close.addActionListener((ActionEvent event) -> setVisible(false));
+        inputButton.setToolTipText("Supply input for programs that read from the console (one line per read). "
+                + "Makes the trace reproducible and avoids prompts.");
+        inputButton.addActionListener((ActionEvent event) -> editProgramInput());
         export.setToolTipText("Export study log as JSONL");
         export.addActionListener((ActionEvent event) -> exportStudyLog());
 
@@ -116,6 +122,7 @@ public final class ResearchPipelineDialog extends JDialog {
         toolbarLeft.add(analyze);
         toolbarLeft.add(samples);
         toolbarLeft.add(reset);
+        toolbarLeft.add(inputButton);
         toolbarLeft.add(Box.createHorizontalStrut(2));
         toolbarLeft.add(sep);
         toolbarLeft.add(Box.createHorizontalStrut(2));
@@ -224,6 +231,19 @@ public final class ResearchPipelineDialog extends JDialog {
         }
     }
 
+    private void editProgramInput() {
+        javax.swing.JTextArea area = new javax.swing.JTextArea(programInput == null ? "" : programInput, 8, 32);
+        area.setToolTipText("One value per line, in the order the program reads them.");
+        Object[] message = { "Input for the program's read syscalls (one line per read).\n"
+                + "Leave empty to use MARS's normal input prompts.", new javax.swing.JScrollPane(area) };
+        int choice = JOptionPane.showConfirmDialog(this, message, "Program input",
+                JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE);
+        if (choice != JOptionPane.OK_OPTION) return;
+        String text = area.getText();
+        programInput = text.trim().isEmpty() ? null : text;
+        inputButton.setText(programInput == null ? "Input\u2026" : "Input \u2713");
+    }
+
     private void analyzeCurrentProgram() {
         try {
             // Assembly remains on the EDT because MARS owns editor and assembler UI state.
@@ -234,7 +254,7 @@ public final class ResearchPipelineDialog extends JDialog {
             MIPSprogram program = Globals.program;
             if (program == null) throw new IllegalStateException("No assembled program is available.");
             programToRestore = program;
-            startTraceCapture(program, "Recording trace...");
+            startTraceCapture(program, "Recording trace...", programInput);
         } catch (Exception exception) {
             showFailure("Pipeline analysis failed", exception);
         }
@@ -244,20 +264,20 @@ public final class ResearchPipelineDialog extends JDialog {
         try {
             programToRestore = Globals.program;   // the student's program, not the sample
             Globals.program = PipelineSamples.assemble(sample);
-            startTraceCapture(Globals.program, "Recording sample...");
+            startTraceCapture(Globals.program, "Recording sample...", null);
         } catch (Exception exception) {
             showFailure("Pipeline sample failed", exception);
         }
     }
 
     /** Captures the trace and performs all expensive analysis away from Swing's event thread. */
-    private void startTraceCapture(final MIPSprogram program, String message) {
+    private void startTraceCapture(final MIPSprogram program, String message, final String scriptedInput) {
         invalidateAnalysis();
         final int generation = analysisGeneration;
         setBusy(true, message);
         analysisWorker = new SwingWorker<DynamicTraceRecorder.TraceResult, Void>() {
             @Override protected DynamicTraceRecorder.TraceResult doInBackground() throws Exception {
-                DynamicTraceRecorder.TraceResult recorded = new DynamicTraceRecorder().record(program);
+                DynamicTraceRecorder.TraceResult recorded = new DynamicTraceRecorder().record(program, scriptedInput);
                 if (recorded.exception != null) throw new IllegalStateException(recorded.incompleteReason());
                 return recorded;
             }
@@ -324,6 +344,12 @@ public final class ResearchPipelineDialog extends JDialog {
         analysisProgress.setIndeterminate(busy);
         analysisProgress.setValue(busy ? 0 : 100);
         analysisStatus.setText(message);
+        // While a trace is being recorded or an analysis rebuilt, starting another one would race with it
+        // (MARS memory and registers are global), so the starters are disabled until it is ready. Reset stays
+        // enabled and cancels.
+        analyze.setEnabled(!busy);
+        samples.setEnabled(!busy);
+        inputButton.setEnabled(!busy);
     }
 
     private void showFailure(String title, Exception exception) {
